@@ -1,0 +1,13 @@
+{
+  "name": "rym-netease-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RYM × 网易云 扩展的本地桥接服务",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
