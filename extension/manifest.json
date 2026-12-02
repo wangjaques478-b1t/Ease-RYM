@@ -1,0 +1,97 @@
+{
+  "manifest_version": 3,
+  "name": "Ease RYM",
+  "version": "0.2.55",
+  "description": "在 Rate Your Music 发现音乐，搜索与播放网易云专辑、单曲，收藏、阅读评论、加入歌单，并将 RYM list 导入网易云歌单。",
+  "permissions": [
+    "storage",
+    "cookies",
+    "alarms",
+    "webRequest",
+    "declarativeNetRequest",
+    "nativeMessaging",
+    "scripting",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://music.163.com/*",
+    "https://interface.music.163.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "https://itunes.apple.com/*",
+    "https://accounts.spotify.com/*",
+    "https://api.spotify.com/*"
+  ],
+  "optional_permissions": ["identity"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://rateyourmusic.com/*",
+        "*://*.rateyourmusic.com/*",
+        "*://sonemic.com/*",
+        "*://*.sonemic.com/*"
+      ],
+      "js": [
+        "lib/platform.js",
+        "lib/playback.js",
+        "lib/list-import.js",
+        "lib/rym-first-track.js",
+        "lib/list-import-ui.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://music.163.com/api/nuser/account/get*"
+      ],
+      "js": [
+        "lib/weapi.js",
+        "lib/page-request.js",
+        "offscreen-frame.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_end"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Ease RYM",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/netease256.png"
+      ],
+      "matches": [
+        "*://rateyourmusic.com/*",
+        "*://*.rateyourmusic.com/*",
+        "*://sonemic.com/*",
+        "*://*.sonemic.com/*"
+      ]
+    }
+  ],
+  "minimum_chrome_version": "116",
+  "short_name": "Ease RYM",
+  "author": "sL0wJamzZz"
+}

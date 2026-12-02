@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Ease RYM</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    width: 336px; max-height: 580px; overflow-y: auto; margin: 0; padding: 0;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px; color: #1b1b1f; background: #fff;
+  }
+  .head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 14px; background: #C20C0C; color: #fff;
+  }
+  .head .logo { width: 22px; height: 22px; border-radius: 4px; flex: none; display: block; }
+  .head .title { font-weight: 600; font-size: 13.5px; }
+  .head .ver { margin-left: auto; font-size: 11px; opacity: .75; }
+
+  [hidden] { display: none !important; }
+  button:focus-visible, a:focus-visible { outline: 2px solid #bb8d46; outline-offset: 3px; }
+  .author-links { display: flex; align-items: center; gap: 14px; padding: 11px 14px;
+    border-top: 1px solid #f0f0f3; font-size: 12px; }
+  .author-links > span { margin-right: auto; color: #8a8a94; }
+  .author-links a { color: #C20C0C; text-decoration: none; }
+  .author-links a:hover { text-decoration: underline; }
+  .author-follow { padding: 0 14px 11px; }
+  .author-follow button { width: 100%; font-size: 12px; }
+  .author-follow button:disabled { cursor: default; color: #8a8a94; }
+  .author-hint { margin: 6px 0 0; color: #8a8a94; font-size: 11px; line-height: 1.6; }
+
+  .section { padding: 14px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .avatar {
+    width: 42px; height: 42px; border-radius: 50%; object-fit: cover;
+    background: #f0f0f3; border: 1px solid #ececf0; flex: none;
+  }
+  .nick { font-size: 14px; font-weight: 600; }
+  .sub { color: #8a8a94; font-size: 11.5px; margin-top: 2px; }
+
+  button {
+    font-family: inherit; font-size: 12.5px; cursor: pointer;
+    border-radius: 8px; border: 1px solid #dcdce2; background: #fff; color: #333;
+    padding: 7px 12px;
+  }
+  button:hover { border-color: #c4c4cc; background: #fafafa; }
+  button.primary { background: #C20C0C; border-color: #C20C0C; color: #fff; }
+  button.primary:hover { background: #a80a0a; }
+  button.wide { width: 100%; }
+  button.ghost { border-color: transparent; color: #8a8a94; }
+  button.ghost:hover { background: #f4f4f6; }
+
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .actions > button { flex-shrink: 0; white-space: nowrap; }
+  .actions > button.wide { width: auto; flex: 1; }
+  .catalog { border-top: 1px solid #f0f0f3; }
+  .catalog > summary { display: flex; align-items: center; justify-content: space-between; }
+  .catalog > summary::after { content: '＋'; }
+  .catalog[open] > summary::after { content: '−'; }
+  .catalog-content { padding: 0 14px 14px; }
+  .catalog-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .catalog-label { font-size: 12px; font-weight: 500; }
+  .catalog-state { flex: none; font-size: 11px; color: #8a8a94; }
+  .catalog-state[data-state="ready"] { color: #26814d; }
+  .catalog-state[data-state="error"] { color: #C20C0C; }
+  .catalog p { margin: 5px 0 0; font-size: 11.5px; line-height: 1.65; color: #777780; }
+  .catalog-source { margin-top: 12px; padding-top: 12px; border-top: 1px solid #f0f0f3; }
+  .catalog button { margin-top: 8px; }
+  .catalog details { margin-top: 8px; border: 0; }
+  .catalog details > summary { padding: 0; color: #55555e; font-size: 11.5px; }
+  .catalog details > summary::after { content: ' ＋'; }
+  .catalog details[open] > summary::after { content: ' −'; }
+  .catalog-form { margin-top: 10px; }
+  .catalog-form label { display: block; color: #777780; font-size: 11.5px; margin-bottom: 5px; }
+  .catalog-form input { width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid #dcdce2; border-radius: 6px; font: 11px Consolas, monospace; }
+  .catalog-form input:focus-visible { outline: 2px solid #bb8d46; outline-offset: 2px; }
+
+  .qrbox {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 6px 0 2px;
+  }
+  .qrbox img {
+    width: 208px; height: 208px; border-radius: 10px; border: 1px solid #ececf0;
+    background: #fff; padding: 6px;
+  }
+  .qrbox .hint { color: #8a8a94; font-size: 12px; text-align: center; line-height: 1.6; }
+  .qrbox .hint b { color: #1b1b1f; }
+
+  .status {
+    padding: 12px 14px; border-radius: 10px; line-height: 1.7;
+    font-size: 12px; background: #fafafb; border: 1px solid #f0f0f3; color: #55555e;
+  }
+  .status.err { background: #fdf4f4; border-color: #f7dede; color: #C20C0C; }
+  .status code {
+    background: #f1f1f4; padding: 1px 5px; border-radius: 4px; font-size: 11.5px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid #e6e6ea; border-top-color: #C20C0C;
+    animation: spin .7s linear infinite; display: inline-block; vertical-align: -3px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  details { border-top: 1px solid #f0f0f3; }
+  details > summary {
+    list-style: none; cursor: pointer; padding: 11px 14px; font-size: 12px; color: #8a8a94;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details[open] > summary { color: #1b1b1f; }
+  .setting { padding: 0 14px 12px; }
+  .setting label { display: block; font-size: 11.5px; color: #8a8a94; margin-bottom: 5px; }
+  .setting input[type="text"] {
+    width: 100%; padding: 7px 10px; border: 1px solid #dcdce2; border-radius: 8px;
+    font-size: 12px; font-family: ui-monospace, Consolas, monospace; outline: none;
+  }
+  .setting input[type="text"]:focus { border-color: #C20C0C; }
+  .radios { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; color: #444; }
+  .radios label { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: #444; font-size: 12px; }
+  .foot {
+    padding: 9px 14px; border-top: 1px solid #f0f0f3; background: #fcfcfd;
+    color: #a0a0a8; font-size: 11px; display: flex; justify-content: space-between;
+  }
+  .foot a { color: #8a8a94; text-decoration: none; }
+  .foot a:hover { color: #C20C0C; }
+  .foot > span:last-child { display: inline-flex; align-items: center; gap: 10px; }
+  .linkbtn {
+    border: 0; background: transparent; padding: 0; color: #8a8a94;
+    font-size: 11px; cursor: pointer; font-family: inherit;
+  }
+  .linkbtn:hover { color: #C20C0C; background: transparent; }
+
+  .probe { padding: 2px 0; }
+  .probe .step { display: flex; gap: 8px; padding: 6px 0; font-size: 12px; line-height: 1.6; }
+  .probe .mark { flex: none; width: 14px; font-weight: 700; }
+  .probe .mark.ok { color: #18a058; }
+  .probe .mark.no { color: #C20C0C; }
+  .probe .txt { color: #333; }
+  .probe .detail { color: #8a8a94; font-size: 11px; margin-top: 1px; }
+  .hidden { display: none !important; }
+
+  .mobile-note { margin: 12px 14px 0; padding: 12px; border-radius: 10px; background: #faf5f0; color: #795c43; font-size: 12px; line-height: 1.7; }
+  .android-links { display: flex; flex-direction: column; gap: 10px; }
+  .android-links label { display: flex; align-items: center; gap: 8px; min-height: 44px; color: #444; }
+  html[data-android] body { width: min(420px, 100vw); max-height: none; margin: 0 auto; padding-bottom: env(safe-area-inset-bottom); }
+  html[data-android] button, html[data-android] summary, html[data-android] .foot a { min-height: 44px; }
+  html[data-android] input[type="text"] { min-height: 44px; font-size: 16px; }
+  html[data-android] .actions { flex-wrap: wrap; }
+  html[data-android] .foot { flex-wrap: wrap; align-items: center; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <img class="logo" src="icons/icon48.png" alt="" />
+    <span class="title">Ease RYM</span>
+    <span class="ver" id="ver"></span>
+  </div>
+
+  <div id="mobile-note" class="mobile-note" hidden>
+    Android 版 · 在同一浏览器的网易云官网完成登录，App 登录不会自动共享。
+  </div>
+
+  <div id="view" class="section"></div>
+  <details class="catalog" id="catalog-settings">
+    <summary>曲库查询</summary>
+    <div class="catalog-content">
+    <div class="catalog-row">
+      <span class="catalog-label">RYM 专辑曲目表</span>
+      <span class="catalog-state" data-state="ready">默认来源</span>
+    </div>
+    <p>list 专辑先复用已缓存首曲，再读取 RYM 曲目表的第一首（含前奏）。结果缓存 30 天。</p>
+    <div class="catalog-source">
+      <div class="catalog-row">
+        <span class="catalog-label">Spotify · 首选备用</span>
+        <span id="spotify-state" class="catalog-state" role="status">读取状态中…</span>
+      </div>
+      <p>RYM 未取得首曲时，优先使用已连接的 Spotify。</p>
+      <details id="spotify-settings">
+        <summary>配置 Spotify 连接</summary>
+        <div class="catalog-form">
+          <label for="spotify-client-id">Spotify Client ID</label>
+          <input id="spotify-client-id" type="text" maxlength="32" placeholder="32 位 Client ID" />
+          <p>在 Spotify Developer 的 Redirect URIs 登记：</p>
+          <input id="spotify-redirect" type="text" readonly aria-label="Spotify 回调地址" />
+          <button id="spotify-connect" class="wide">连接 Spotify</button>
+          <button id="spotify-disconnect" class="wide hidden">断开 Spotify</button>
+          <p id="spotify-hint" role="status">只查询专辑和首曲，不读取或修改 Spotify 歌单；无需 Client Secret。浏览器重启后需重新连接。</p>
+        </div>
+      </details>
+    </div>
+    <div class="catalog-source">
+      <div class="catalog-row">
+        <span class="catalog-label">iTunes · 后备查询</span>
+        <span id="metadata-state" class="catalog-state" role="status">读取权限中…</span>
+      </div>
+      <p>Spotify 未连接或未取得首曲时，使用已启用的 iTunes。</p>
+      <button id="metadata-enable" class="wide" disabled>启用外部曲库查询</button>
+      <p id="metadata-hint" role="status">启用后允许访问 iTunes，仅发送专辑名和艺人。</p>
+    </div>
+    <p class="catalog-source">生成 list 清单不调用网易云搜索；核对后将歌曲文本交给网易云批量迁移。</p>
+    </div>
+  </details>
+
+  <details id="settings">
+    <summary>设置</summary>
+    <div class="setting" id="connection-setting">
+      <label>连接方式</label>
+      <div class="radios">
+        <label><input type="radio" name="mode" value="pure" /> 纯插件</label>
+        <label><input type="radio" name="mode" value="bridge" /> 本地服务</label>
+      </div>
+      <div class="sub" style="margin-top:6px;line-height:1.6">
+        纯插件不需要任何本地程序；本地服务更稳，但要在 server 目录启动 start.bat。
+      </div>
+    </div>
+    <div class="setting" id="bridge-setting">
+      <label>本地桥接地址（仅「本地服务」模式使用）</label>
+      <input id="bridge" type="text" placeholder="http://127.0.0.1:16300" />
+    </div>
+    <div class="setting">
+      <label>点「播放」时优先</label>
+      <div class="radios">
+        <label><input type="radio" name="playMode" value="client" /> 客户端</label>
+        <label><input type="radio" name="playMode" value="web" /> 网页版</label>
+      </div>
+    </div>
+    <div class="setting" id="android-link-setting" hidden>
+      <label>「在 App 打开」的跳转方式</label>
+      <div class="android-links">
+        <label><input type="radio" name="androidLinkMode" value="scheme" checked /> 普通 App 链接</label>
+        <label><input type="radio" name="androidLinkMode" value="intent" /> Android Intent（附网页回退）</label>
+      </div>
+      <div class="sub" style="margin-top:6px;line-height:1.6">
+        只请求打开歌曲或专辑页面，是否播放由网易云 App 决定；普通链接不响应时再试 Intent。
+      </div>
+    </div>
+    <div class="setting">
+      <label for="testSongId">测试歌曲 ID（可换成客户端里能正常播放的歌曲）</label>
+      <input id="testSongId" type="text" inputmode="numeric" value="209397" />
+      <button id="testClient" class="wide">测试唤起客户端</button>
+      <div id="testClientHint" class="sub" style="margin-top:6px;line-height:1.6">
+        使用 Windows 桌面端播放指令。默认是陈绮贞《太聪明》，不保证当前账号可播；客户端唤起不等于播放成功。
+      </div>
+    </div>
+    <div class="setting">
+      <button id="save" class="primary wide">保存设置</button>
+    </div>
+  </details>
+
+  <div class="author-links" aria-label="作者主页">
+    <span>作者主页</span>
+    <a id="author-netease" target="_blank" rel="noopener noreferrer">网易云 ↗</a>
+    <a id="author-bilibili" target="_blank" rel="noopener noreferrer">B 站 ↗</a>
+  </div>
+  <div class="author-follow">
+    <button id="author-follow" disabled>登录后关注网易云</button>
+    <p id="author-hint" class="author-hint" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="foot">
+    <span>在 RYM 专辑页点红色图标使用</span>
+    <span>
+      <button id="probe" class="linkbtn">自检</button>
+      <button id="search-diagnostic" class="linkbtn">搜索诊断</button>
+    </span>
+  </div>
+
+  <script src="lib/platform.js"></script>
+  <script src="lib/playback.js"></script>
+  <script src="lib/author.js"></script>
+  <script src="lib/author-links.js"></script>
+  <script src="lib/spotify-ui.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
