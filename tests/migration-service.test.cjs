@@ -6,6 +6,15 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const body = { requestId: 'fixture_migrate_0001', name: '冬の List', text: 'Song (Live) - A / B\nAnother - C',
   source: 'https://rateyourmusic.com/list/user/test/?_wl_challenge_response=secret', userId: 7, confirmDefaultVisibility: true };
 const ok = data => ({ status: 200, json: { code: 200, data } });
+test('rating Collection is a valid text-migration source, while unrelated or credentialed URLs are rejected',async()=>{
+  const h=fixture();
+  const result=await h.submit({...body,source:'https://rateyourmusic.com/collection/me/r0.5-5.0?secret=value'});
+  assert.equal(result.source,'https://rateyourmusic.com/collection/me/r0.5-5.0');assert.equal(h.calls.length,1);
+  for(const source of ['https://evil.test/collection/me/rym','https://rateyourmusic.com/collection/me/other',
+    'https://user:pass@rateyourmusic.com/collection/me/rym']){
+    const bad=fixture();await assert.rejects(bad.submit({...body,source}),/无效/);assert.equal(bad.calls.length,0);
+  }
+});
 let serial = 0;
 function fixture(options = {}) {
   const data = {}, calls = [], h = { owner: 7 };

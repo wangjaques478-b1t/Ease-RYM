@@ -893,6 +893,9 @@
         }
         case '/playlists':
           return await playlistService().list(q);
+        case '/playlist/create':
+          if (opts.method !== 'POST') return { ok: false, message: '创建歌单需要 POST 请求' };
+          return await playlistService().createPlaylist(opts.body);
         case '/playlist/add':
           if (opts.method !== 'POST') return { ok: false, message: '加入歌单需要 POST 请求' };
           return await playlistService().add(opts.body);

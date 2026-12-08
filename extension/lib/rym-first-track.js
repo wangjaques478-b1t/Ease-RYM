@@ -2,7 +2,7 @@
 (() => {
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   const queues = new Map();
-  // 串行请求之间的间隔。平时 0.35 秒：32 张专辑约十几秒，远低于人工点开的节奏；
+  // 请求起点至少间隔 0.35 秒，最多 3 个请求在途，不等待上一张全部返回；
   // 一旦站点返回挑战或限流，就整体退回 1.5 秒并冷却 60 秒，不靠猜测反复试。
   const FAST_GAP = 350, SLOW_GAP = 1500;
   function releaseUrl(value, base) {
@@ -51,7 +51,7 @@
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     const pending = new Map();
     const origin = new URL(base).origin;
-    if (!queues.has(origin)) queues.set(origin, { tail: Promise.resolve(), nextAt: 0, until: 0, gap: FAST_GAP });
+    if (!queues.has(origin)) queues.set(origin, { tail: Promise.resolve(), nextAt: 0, until: 0, gap: FAST_GAP, running: 0, waiters: [] });
     const queue = queues.get(origin);
     const cooldownKey = 'ne_rym_metadata_cooldown_v1:' + origin;
     const get = async key => { try { return (await storage?.get?.(key))?.[key]; } catch (_) { return undefined; } };
@@ -67,14 +67,23 @@
         const legacyKey = 'ne_album_metadata_v1:' + JSON.stringify([clean(entry.title).toLowerCase(), clean(entry.artist).toLowerCase()]);
         const prior = await get(legacyKey);
         if (prior?.expires > now() && prior.result?.title && prior.result?.artist) return { ok: true, found: true, ...prior.result, cached: true };
-        let rymError;
-        const task = queue.tail.catch(() => {}).then(async () => {
-          queue.until = Math.max(queue.until, Number(await get(cooldownKey)) || 0);
-          if (!active()) throw new Error('面板已关闭');
-          if (queue.until > now()) throw new Error('RYM 页面读取已暂停，请稍后重试或在浏览器完成站点验证');
+        let rymError,originalError;
+        const admission = queue.tail.catch(() => {}).then(async () => {
+          const check = async () => {
+            queue.until = Math.max(queue.until, Number(await get(cooldownKey)) || 0);
+            if (!active()) throw new Error('面板已关闭');
+            if (queue.until > now()) throw Object.assign(new Error('RYM 页面读取已暂停，请稍后重试或在浏览器完成站点验证'),{batchPaused:true,url});
+          };
+          await check();
+          while (queue.running >= 3) { await new Promise(resolve => queue.waiters.push(resolve)); await check(); }
           if (queue.nextAt > now()) await sleep(queue.nextAt - now());
-          if (!active()) throw new Error('面板已关闭');
+          // 等待起点间隔期间，另一请求也可能刚返回限流；发出前再次检查。
+          await check();
           queue.nextAt = now() + queue.gap;
+          queue.running++;
+        });
+        queue.tail = admission.catch(() => {});
+        const task = admission.then(async () => {
           try {
             const result = parse(await fetchPage(url), entry, url);
             await set(key, { expires: now() + 30 * 86400000, result });
@@ -83,27 +92,47 @@
             if ([403, 429, 503].includes(Number(err.status)) || /timeout|timed out|abort|fetch|网络/i.test(String(err.name) + ' ' + String(err.message))) {
               queue.gap = SLOW_GAP;
               queue.until = now() + 60000;
+              Object.assign(err,{batchPaused:true,url,retryAt:queue.until});
               await set(cooldownKey, queue.until);
             }
             throw err;
-          }
+          } finally { queue.running--; queue.waiters.shift()?.(); }
         });
-        queue.tail = task.catch(() => {});
-        try { return await task; } catch (err) { rymError = err.message || 'RYM 读取失败'; }
+        try { return await task; } catch (err) { originalError=err;rymError = err.message || 'RYM 读取失败'; }
         if (!active()) throw new Error('面板已关闭');
+        if(!external)throw originalError;
         // 原曲目表缺失或暂时不可访问时，才按用户已授权的曲库设置补查。
         try {
           const result = await external(entry);
           if (result?.ok && result.found && result.title && result.artist) return result;
           throw new Error(result?.message || result?.reason || '备用曲库未取得首曲');
-        } catch (err) { throw new Error(rymError + '；备用曲库：' + (err.message || '查询失败')); }
+        } catch (err) {
+          // 后备没有结果不能抹掉 RYM 的全局暂停；否则后续几百项会被误报为逐项失败。
+          throw Object.assign(new Error(rymError + '；备用曲库：' + (err.message || '查询失败')),
+            {batchPaused:Boolean(originalError?.batchPaused),url,retryAt:originalError?.retryAt});
+        }
       })().finally(() => pending.delete(key));
       pending.set(key, run);
       return run;
     }
-    return { resolve };
+    async function cachedMany(entries){
+      const pairs=entries.map(entry=>{
+        try{return ['ne_rym_first_track_v1:'+releaseUrl(entry.url,base),'ne_album_metadata_v1:'+JSON.stringify([clean(entry.title).toLowerCase(),clean(entry.artist).toLowerCase()])];}
+        catch(_){return [];}
+      });
+      let values;try{values=await storage?.get?.([...new Set(pairs.flat())]);}catch(_){values={};}
+      return pairs.map(keys=>{for(const key of keys){const hit=values?.[key];if(hit?.expires>now()&&hit.result?.title&&hit.result?.artist)return {ok:true,found:true,...hit.result,cached:true};}return null;});
+    }
+    return { resolve, cachedMany };
   }
-  const api = { create, parse, releaseUrl };
+  async function remember(doc,entry,base,storage){
+    const url=releaseUrl(entry.url,base),result=parse(doc,entry,url),origin=new URL(url).origin;
+    await storage.set({['ne_rym_first_track_v1:'+url]:{expires:Date.now()+30*86400000,result},
+      ['ne_rym_metadata_cooldown_v1:'+origin]:0});
+    const queue=queues.get(origin);if(queue)queue.until=0;
+    return result;
+  }
+  const api = { create, parse, releaseUrl, remember };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.NERYMFirstTrack = api;
 })();

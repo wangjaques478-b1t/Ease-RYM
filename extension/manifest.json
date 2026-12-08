@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Ease RYM",
-  "version": "0.2.55",
-  "description": "在 Rate Your Music 发现音乐，搜索与播放网易云专辑、单曲，收藏、阅读评论、加入歌单，并将 RYM list 导入网易云歌单。",
+  "version": "0.2.96",
+  "description": "在 RYM 搜索与播放网易云音乐，收藏、阅读评论和导入 list；可选启用 QQ 音乐专辑、单曲与艺人查询。",
   "permissions": [
     "storage",
     "cookies",
@@ -20,11 +20,15 @@
     "http://localhost/*"
   ],
   "optional_host_permissions": [
-    "https://itunes.apple.com/*",
-    "https://accounts.spotify.com/*",
-    "https://api.spotify.com/*"
+    "https://rateyourmusic.com/*",
+    "https://u.y.qq.com/*",
+    "https://y.qq.com/*",
+    "http://u.y.qq.com/*",
+    "http://y.qq.com/*",
+    "https://qq.com/*",
+    "http://qq.com/*",
+    "https://api.deezer.com/*"
   ],
-  "optional_permissions": ["identity"],
   "background": {
     "service_worker": "background.js"
   },
@@ -40,8 +44,15 @@
         "lib/platform.js",
         "lib/playback.js",
         "lib/list-import.js",
-        "lib/rym-first-track.js",
+        "lib/album-songs-ui.js",
         "lib/list-import-ui.js",
+        "lib/qqmusic.js",
+        "lib/rating-playlists.js",
+        "lib/rating-sync.js",
+        "lib/rating-text.js",
+        "lib/rating-library.js",
+        "lib/collection-print.js",
+        "lib/qq-panel.js",
         "content.js"
       ],
       "css": [
@@ -81,7 +92,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "icons/netease256.png"
+        "icons/netease256.png",
+        "icons/qq.svg"
       ],
       "matches": [
         "*://rateyourmusic.com/*",

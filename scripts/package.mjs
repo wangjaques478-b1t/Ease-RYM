@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { buildZip } from './lib/zip.mjs';
+import { isRetiredMetadata } from './lib/retired-metadata.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'extension');
@@ -22,6 +23,7 @@ function walk(dir, base = '') {
     if (SKIP.has(name)) continue;
     const abs = path.join(dir, name);
     const rel = base ? base + '/' + name : name;
+    if(isRetiredMetadata(rel))continue;
     const stat = fs.statSync(abs);
     if (stat.isDirectory()) out.push(...walk(abs, rel));
     else out.push({ name: rel, abs });

@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Spotify 首曲实测 · Ease RYM</title>
+<style>body{font:16px/1.6 system-ui;max-width:1050px;margin:40px auto;padding:0 24px;color:#20252b}textarea{box-sizing:border-box;width:100%;height:200px}button{padding:8px 16px;margin:10px 8px 10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:8px;text-align:left;border-bottom:1px solid #ddd}</style>
+<h1>Spotify 首曲实测</h1><p>粘贴每行「艺人 ⇥ 专辑」的 TSV，最多 20 张。仅查 Spotify 官方接口，绕过首曲缓存，最多 3 张并行。不会修改歌单或首曲缓存；遇到接口错误停止派发后续专辑。</p>
+<p id="state" role="status">检查连接中…</p><label for="albums">待测试专辑</label><textarea id="albums" placeholder="艺人&#9;专辑"></textarea>
+<div><label for="spacing">HTTP 请求起点间隔：</label><select id="spacing"><option value="350">350 ms</option><option value="1000">1 秒</option><option value="0">无额外间隔（突发测试）</option></select></div>
+<div><button id="run" disabled>开始真实查询</button><button id="stop" disabled>停止后续查询</button><button id="download" disabled>下载测试报告</button></div>
+<pre id="summary" aria-live="polite"></pre><table><thead><tr><th>艺人 / 专辑</th><th>首曲 / 实际专辑</th><th>结果</th><th>耗时</th></tr></thead><tbody id="rows"></tbody></table>
+<script src="lib/spotify.js"></script><script src="lib/spotify-benchmark.js"></script><script src="spotify-benchmark-page.js"></script></html>

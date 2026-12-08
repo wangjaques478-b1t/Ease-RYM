@@ -72,7 +72,9 @@
       }
       const source = new URL(body.source);
       if (source.protocol !== 'https:' || !/(^|\.)(rateyourmusic\.com|sonemic\.com)$/.test(source.hostname)
-        || !/^\/list\/[^/]+\/[^/]+\/?$/.test(source.pathname)) throw new Error('无效的来源 list');
+        || source.username || source.password
+        || !(/^\/list\/[^/]+\/[^/]+\/?$/.test(source.pathname)
+          || /^\/collection\/[^/]+\/(?:rym|r0\.5-5\.0)(?:,ss\.[a-z]+)?\/?$/.test(source.pathname))) throw new Error('无效的来源 list 或评分 Collection');
       source.search = ''; source.hash = '';
       const userId = await user(body.userId), name = body.name.trim(), text = body.text.trim();
       const spec = JSON.stringify([userId, name, source.href, text]);

@@ -30,7 +30,7 @@ function fixture(options = {}) {
       appendChild(node) { this.children.push(node); } }),
     bridge: async (path, args) => {
       calls.push({ path, args });
-      if (path.startsWith('/metadata/album-first?')) {
+      if (path.startsWith('/metadata/album-representative?')) {
         if (options.resolveAlbum) return options.resolveAlbum(path, args);
         return { ok: true, found: false, reason: '外部曲库未找到可用首曲' };
       }
@@ -87,7 +87,7 @@ test('album entries use the first album and its literal first track, preserving 
   assert.equal(copied, 'Before - Artist\nIntro - Guest\nAfter - Artist\nIntro - Guest');
   assert.equal(h.view.state.migration.converted.length, 2);
   assert.equal(h.view.state.migration.converted[0].album, 'Winter deluxe');
-  assert.equal(h.calls.length, 1); assert.match(h.calls[0].path, /^\/metadata\/album-first\?/);
+  assert.equal(h.calls.length, 1); assert.match(h.calls[0].path, /^\/metadata\/album-representative\?/);
   assert.equal(h.external.length, 0);
 });
 

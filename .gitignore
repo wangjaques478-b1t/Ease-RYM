@@ -1,0 +1,51 @@
+# 依赖与本地状态
+node_modules/
+server/node_modules/
+
+# 本地服务产生的运行时文件（含登录 Cookie，绝对不要提交）
+server/.cookies.json
+server/.collected.json
+server/bridge.log
+server/.search-state.json
+server/.search-state.json.tmp
+
+# 构建产物
+dist/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 安装备份、临时对比与本机工作记录
+backups/
+.android-diff/
+__pycache__/
+*.py[cod]
+任务进度.md
+RYM网络可行性.md
+
+# 本地凭据与日志
+.env
+.env.*
+!.env.example
+*.log
+# 本地 list 导入恢复记录（不含 Cookie）
+server/.list-imports.json
+server/.list-imports.json.tmp
+server/.migration-tasks.json
+server/.migration-tasks.json.tmp
+
+# 私人样本与本机项目约定，不进入公开源码
+docs/model-first-tracks-40.tsv
+docs/spotify-real-test-2026-12-07.md
+AGENTS.md
+
+# 静态下载页的生成内容；保留模板和目录说明
+site/releases.json
+site/changelog.html
+site/privacy.html
+site/downloads/*
+!site/downloads/README.md

@@ -41,6 +41,23 @@
     captures.set(token, { tabId, generation, expiresAt: Date.now() + 30000 });
     return token;
   }
+  function duplicateCookieNames(header) {
+    const seen = new Set(), duplicates = [];
+    for (const part of String(header || '').split(';')) {
+      const name = part.split('=')[0].trim().toLowerCase();
+      if (!name) continue;
+      if (seen.has(name) && !duplicates.includes(name)) duplicates.push(name);
+      seen.add(name);
+    }
+    return duplicates;
+  }
+  function staleSnapshot(header, jar) {
+    // Cookie API 读不到时无法判断新旧，保留快照。
+    // 快照本身没带 __csrf 时也不换罐：那份头来自已核验的会话，不能拿别人的令牌拼进去。
+    if (!jar.MUSIC_U || !jar.__csrf) return false;
+    const csrf = /(?:^|;\s*)__csrf=([^;]*)/.exec(String(header || ''))?.[1];
+    return Boolean(csrf) && csrf !== jar.__csrf;
+  }
   function captureRequestHeaders(details) {
     let url;
     try { url = new URL(details.url); } catch (_) { return; }
@@ -52,7 +69,10 @@
     const header = (details.requestHeaders || []).filter(h => h.name.toLowerCase() === 'cookie')
       .map(h => h.value || '').filter(Boolean).join('; ');
     // 只观察本次真实账号验证请求，不记录日志，不向弹窗传递凭据。
-    if (header && !/[\r\n\x00]/.test(header)) capture.header = header;
+    // 同名 Cookie 并存时（例如 __csrf 在 music.163.com 与 .music.163.com 各一份），
+    // 请求头会带上两个不同值：服务端按其中一个校验 CSRF，另一个就成了 illegal request。
+    // 这种头一旦存成 7 天凭据，即使网页侧修好，插件也会一直重放坏值并返回 403。
+    if (header && !/[\r\n\x00]/.test(header) && !duplicateCookieNames(header).length) capture.header = header;
   }
   function acceptCapture(token, profile) {
     const capture = captures.get(token); captures.delete(token);
@@ -136,8 +156,14 @@
       const jar = await cookies();
       // Cookie API 读不到并不代表浏览器没有会话：不阻断内部框架，也不移除自动携带的 Cookie。
       const saved = (await chrome.storage.local.get(CREDENTIAL_KEY))[CREDENTIAL_KEY];
-      const captured = saved?.expiresAt > Date.now() ? saved : null;
+      let captured = saved?.expiresAt > Date.now() ? saved : null;
       if (saved && !captured) await chrome.storage.local.remove(CREDENTIAL_KEY);
+      // 快照只拍在验证成功那一刻，用户之后重新登录、退出或清理 Cookie 都不会更新它。
+      // 网页会话读得到时以网页为准：重放旧 __csrf 会被服务端当成非法请求（403）。
+      if (captured && (duplicateCookieNames(captured.header).length || staleSnapshot(captured.header, jar))) {
+        await chrome.storage.local.remove(CREDENTIAL_KEY);
+        captured = null;
+      }
       cookieReadDetail += captured ? '，使用已验证的网页请求会话' : '，尝试浏览器现有会话';
       const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [chrome.runtime.getURL(PATH)] });
       if (!contexts.length) {
@@ -153,7 +179,7 @@
       if (!ready?.ok) throw Error(ready?.message || '后台会话框架未就绪，请检查扩展权限后重试。');
       if (epoch !== generation) return null;
       const capturedCsrf = /(?:^|;\s*)__csrf=([^;]*)/.exec(captured?.header || '')?.[1];
-      return { nonce, csrf: capturedCsrf || jar.__csrf || '' };
+      return { nonce, csrf: captured ? capturedCsrf || '' : jar.__csrf || '' };
     })().catch(err => {
       active = false; detail = err.message || '后台会话无法初始化'; return null;
     }).finally(() => { preparing = null; });

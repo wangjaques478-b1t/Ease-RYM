@@ -43,7 +43,7 @@ function harness(options = {}) {
           location: { href: frame.src, origin: parsed.origin, pathname: parsed.pathname, ancestorOrigins: [EXT] },
           chrome: { runtime: { getURL: value => EXT + '/' + value } }, document: { get cookie() {
             if (config.cookieSecurityError) throw Error('third-party cookie access denied');
-            return config.noDocumentCookie ? '' : '__csrf=fixture-csrf';
+            return config.noDocumentCookie ? '' : '__csrf=' + (config.documentCsrf || 'fixture-csrf');
           } },
           fetch: async (url, init) => respond('internal', url, init),
         });
@@ -75,8 +75,15 @@ function harness(options = {}) {
     }
     const valid = via === 'visible' && !config.rejectVisible
       || via === 'internal' && record.cookie.includes(config.acceptHeader || 'MUSIC_U=fixture-session') && !config.reject;
-    const json = url.includes('account/get') ? valid ? { code: 200, profile, account: { token: 'do-not-return' } } : { code: 301, profile: null }
+    let json = url.includes('account/get') ? valid ? { code: 200, profile, account: { token: 'do-not-return' } } : { code: 301, profile: null }
       : { code: valid ? 200 : 301 };
+    if (config.enforceCreateCsrf && new URL(url).pathname === '/weapi/playlist/create') {
+      const data = JSON.parse(new URLSearchParams(init.body).get('params'));
+      const csrf = /(?:^|;\s*)__csrf=([^;]*)/.exec(record.cookie || '')?.[1] || '';
+      json = valid && data.csrf_token === csrf && new URL(url).searchParams.get('csrf_token') === csrf
+        ? {code:200, playlist:{id:999, name:data.name, creator:{userId:profile.userId}}}
+        : {code:403, message:'请求校验失败'};
+    }
     return { status: 200, json: async () => structuredClone(json), text: async () => JSON.stringify(json) };
   }
   const chrome = {
@@ -133,7 +140,7 @@ function harness(options = {}) {
   function boot() {
     const context = vm.createContext({ chrome, URL, URLSearchParams, crypto: webcrypto, self: {}, console: { warn() {} },
       NEWeapi: { weapiForm: async payload => ({ params: JSON.stringify(payload) }) }, fetch: async (url, init) => respond('worker', url, init) });
-    for (const file of ['lib/page-request.js', 'lib/offscreen-session.js', 'lib/web-session.js', 'lib/session-cookie.js', 'lib/netease.js']) vm.runInContext(read(file), context);
+    for (const file of ['lib/page-request.js', 'lib/offscreen-session.js', 'lib/web-session.js', 'lib/session-cookie.js', 'lib/playlists.js', 'lib/netease.js']) vm.runInContext(read(file), context);
     currentWorker = context;
     return { client: context.self.NEClient, web: context.NEWebSession, background: context.NEOffscreenSession };
   }
@@ -142,6 +149,27 @@ function harness(options = {}) {
   Object.assign(h, boot());
   return h;
 }
+
+test('playlist creation uses the CSRF of the transmitted background Cookie even when document.cookie differs', async () => {
+  const h = harness({documentCsrf:'other-frame-csrf', enforceCreateCsrf:true});
+  await h.client.handle('/login/adopt');
+  const r = await h.client.handle('/playlist/create', {method:'POST', body:{userId:profile.userId, name:'RYM · 0.5 星'}});
+  assert.equal(r.ok, true); assert.equal(r.playlist.name, 'RYM · 0.5 星');
+  const writes = h.requests.filter(q => q.url.includes('/playlist/create'));
+  assert.equal(writes.length, 1);
+  assert.equal(JSON.parse(new URLSearchParams(writes[0].init.body).get('params')).csrf_token, 'fixture-csrf');
+});
+
+test('captured headers without CSRF never borrow a token from another Cookie jar', async () => {
+  const h = harness({enforceCreateCsrf:true, store:{ne_background_credential_v1:{
+    header:'MUSIC_U=fixture-session', userId:profile.userId, expiresAt:Date.now()+86400000,
+  }}});
+  await h.client.handle('/login/adopt');
+  const r = await h.client.handle('/playlist/create', {method:'POST', body:{userId:profile.userId, name:'RYM · 0.5 星'}});
+  assert.equal(r.ok, true);
+  const write = h.requests.find(q => q.url.includes('/playlist/create'));
+  assert.equal(JSON.parse(new URLSearchParams(write.init.body).get('params')).csrf_token, '');
+});
 
 test('after a verified web login, all visible NetEase tabs can close while status, collect, uncollect and follow keep working', async () => {
   const h = harness({ noDocumentCookie: true });
@@ -366,4 +394,26 @@ test('logout waits for an in-flight credential commit and cannot leave a late sn
   assert.equal(h.store.ne_background_credential_v1, undefined);
   assert.equal(h.store.ne_background_cookie_scope_v1, undefined);
   assert.equal(h.store.ne_background_session_v1, undefined);
+});
+
+test('a verified request header that repeats a Cookie name is never stored as a seven-day credential', async () => {
+  const h = harness();
+  const token = h.background.beginCapture(1);
+  h.background.captureRequestHeaders({ tabId: 1, initiator: ORIGIN,
+    url: ORIGIN + '/api/nuser/account/get?_rym_login_capture=' + token,
+    requestHeaders: [{ name: 'Cookie', value: 'MUSIC_U=fixture-session; __csrf=first; __csrf=second' }] });
+  await h.background.acceptCapture(token, profile);
+  assert.equal(h.store.ne_background_credential_v1, undefined);
+});
+
+test('a stored credential whose __csrf no longer matches the website session is dropped instead of replayed', async () => {
+  const h = harness({ enforceCreateCsrf: true, cookieValues: { __csrf: 'new-csrf' },
+    store: { ne_background_session_v1: true, ne_background_credential_v1: { header: 'MUSIC_U=fixture-session; __csrf=old-csrf',
+      userId: profile.userId, expiresAt: Date.now() + 86400000 } } });
+  h.tabs.length = 0;
+  const r = await h.client.handle('/playlist/create', { method: 'POST', body: { userId: profile.userId, name: 'RYM · 0.5 星' } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(h.store.ne_background_credential_v1, undefined);
+  const write = h.requests.find(q => q.url.includes('/playlist/create'));
+  assert.equal(JSON.parse(new URLSearchParams(write.init.body).get('params')).csrf_token, 'new-csrf');
 });

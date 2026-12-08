@@ -87,7 +87,7 @@ test('the android manifest drops desktop-only capabilities and keeps the shared 
 
   assert.ok(!manifest.permissions.includes('nativeMessaging'));
   assert.ok(!manifest.permissions.includes('offscreen'));
-  for (const needed of ['storage', 'cookies', 'webRequest', 'declarativeNetRequest', 'scripting', 'identity']) {
+  for (const needed of ['storage', 'cookies', 'webRequest', 'declarativeNetRequest', 'scripting']) {
     assert.ok(manifest.permissions.includes(needed), needed);
   }
 
@@ -99,6 +99,7 @@ test('the android manifest drops desktop-only capabilities and keeps the shared 
   assert.equal(manifest.content_scripts[0].js.at(-1), 'content.js');
   assert.ok(manifest.content_scripts[0].js.includes('lib/list-import-ui.js'));
   for (const file of manifest.content_scripts[0].js) assert.ok(fs.existsSync(path.join(root, file)), file);
+  assert.ok(manifest.content_scripts.every(group => (group.js || []).every(file => !['offscreen.js','offscreen-frame.js'].includes(file))), 'Android must not reference omitted desktop-only frame scripts');
 
   // The desktop manifest must stay untouched: the transform returns a copy.
   assert.deepEqual(base, before);

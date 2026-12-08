@@ -1,6 +1,6 @@
 {
   "name": "ease-rym",
-  "version": "0.2.55",
+  "version": "0.2.96",
   "private": true,
   "description": "Ease RYM — Rate Your Music 与网易云音乐的浏览器扩展",
   "license": "MIT",
@@ -9,6 +9,8 @@
     "package": "node scripts/package.mjs",
     "package:android": "node scripts/package-android.mjs",
     "package:source": "node scripts/package-source.mjs",
+    "site": "node scripts/publish-site.mjs",
+    "site:deploy": "node scripts/deploy-site.mjs",
     "deploy": "node scripts/deploy.mjs"
   },
   "author": "sL0wJamzZz"

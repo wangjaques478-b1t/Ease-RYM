@@ -6,8 +6,10 @@
   function checked(result, action) {
     if (result?.networkError) throw new Error(result.message || action + '请求失败，请重试');
     if (result?.status !== 200 || Number(result.json?.code) !== 200) {
+      const reason = String(result?.json?.message || result?.json?.msg || '').replace(/<[^>]*>/g, '').replace(/[\r\n\x00-\x1f]/g, ' ').trim().slice(0, 200);
       throw new Error(action + '失败（HTTP ' + (result?.status || 0) + ' / code '
-        + (result?.json?.code ?? '非 JSON') + '），请检查登录状态或稍后重试');
+        + (result?.json?.code ?? '非 JSON') + '）' + (reason ? '：' + reason : '')
+        + (Number(result?.json?.code) === 403 ? '。网易云拒绝了此操作；403 不能单独判断登录状态。' : '，请检查登录状态或稍后重试'));
     }
     return result.json;
   }
@@ -78,7 +80,26 @@
       checked(result, '加入歌单');
       return { ok: true, added: pending.length, skipped, playlistName: String(playlist.name || '歌单') };
     }
-    return { list, add };
+    async function createPlaylist(body) {
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 120 || !validId(body?.userId)) throw new Error('无效的新建歌单参数');
+      const uid = await user(body.userId);
+      let result;
+      try { result = await call('/playlist/create', {name, privacy:10, type:'NORMAL'}); }
+      catch (_) { return {ok:false, uncertain:true, message:'创建结果未确认，请先在网易云查看歌单，再刷新'}; }
+      if (result?.networkError || !result?.status || result.status >= 500
+        || result.status === 200 && !/^\d+$/.test(String(result.json?.code))) {
+        return {ok:false, uncertain:true, message:'创建结果未确认，请先在网易云查看歌单，再刷新'};
+      }
+      const data = checked(result, '新建歌单');
+      try {
+        const p = data.playlist;
+        if (!validId(p?.id) || p.name !== name || owner(p) !== uid) throw Error('新歌单信息未核对');
+        await user(uid);
+        return {ok:true, playlist:{id:String(p.id), name, trackCount:0, private:true}};
+      } catch (_) { return {ok:false, uncertain:true, message:'新歌单信息未核对，请在网易云查看后刷新'}; }
+    }
+    return { list, add, createPlaylist };
   }
   const api = { create, validId };
   if (typeof module === 'object' && module.exports) module.exports = api;

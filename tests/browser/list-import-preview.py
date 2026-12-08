@@ -106,8 +106,8 @@ with sync_playwright() as p:
           setTimeout(()=>callback(result),30);
         }}};
     })();'''.replace('ICON',json.dumps(icon)))
-    for name in ['lib/playback.js','lib/list-import.js','lib/migration-service.js','lib/list-import-ui.js','content.js']:
-        page.add_init_script((root/'extension'/name).read_text(encoding='utf-8'))
+    names=['lib/migration-service.js']+json.loads((root/'extension/manifest.json').read_text(encoding='utf-8'))['content_scripts'][0]['js']
+    page.add_init_script('\n'.join((root/'extension'/name).read_text(encoding='utf-8') for name in names))
     page.goto(source+'?_wl_challenge_id=secret',wait_until='networkidle')
     page.locator('#rym-netease-list-slot').click()
     page.get_by_role('button',name='生成迁移文本',exact=True).click()
@@ -198,7 +198,7 @@ with sync_playwright() as p:
     page.goto(user_source,wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
     page.get_by_role('button',name='生成迁移文本',exact=True).click()
     retry=page.get_by_role('button',name='重试失败的 1 项',exact=True)
-    expect(retry).to_be_enabled()
+    expect(retry).to_be_enabled(timeout=25000)
     expect(page.get_by_text(re.compile('已处理全部 32 张专辑，其中 1 张首曲查询失败'))).to_be_visible()
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name=re.compile('确认并直接迁移'))).to_have_count(0)

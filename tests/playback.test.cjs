@@ -154,7 +154,7 @@ test('popup test sends the same desktop command for an editable song ID and repo
 
 test('both browser entry points load the shared protocol helper before their callers', () => {
   const manifest = JSON.parse(read('manifest.json'));
-  assert.deepEqual(manifest.content_scripts[0].js, ['lib/platform.js', 'lib/playback.js', 'lib/list-import.js', 'lib/rym-first-track.js', 'lib/list-import-ui.js', 'content.js']);
+  assert.deepEqual(manifest.content_scripts[0].js, ['lib/platform.js', 'lib/playback.js', 'lib/list-import.js', 'lib/album-songs-ui.js', 'lib/list-import-ui.js', 'lib/qqmusic.js', 'lib/rating-playlists.js', 'lib/rating-sync.js', 'lib/rating-text.js', 'lib/rating-library.js', 'lib/collection-print.js', 'lib/qq-panel.js', 'content.js']);
   const html = read('popup.html');
   assert.ok(html.indexOf('src="lib/platform.js"') < html.indexOf('src="lib/playback.js"'));
   assert.ok(html.indexOf('src="lib/playback.js"') < html.indexOf('src="popup.js"'));

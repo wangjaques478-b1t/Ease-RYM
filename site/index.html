@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ease RYM · 下载</title>
+<meta name="description" content="Ease RYM 是 Rate Your Music 的浏览器扩展：在 RYM 上搜索、试听网易云与 QQ 音乐，收藏专辑、读评论、加入歌单，并把 RYM list 导入歌单。桌面与安卓安装包直接下载。">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23c62f2f%22/%3E%3Ctext x=%2216%22 y=%2222%22 font-family=%22Segoe UI,Arial%22 font-size=%2216%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EE%3C/text%3E%3C/svg%3E">
+<meta property="og:title" content="Ease RYM · 下载">
+<meta property="og:description" content="在 Rate Your Music 上顺手用网易云与 QQ 音乐：试听、收藏、评论、歌单、list 导入。">
+<meta property="og:type" content="website">
+<style>
+  :root {
+    --bg: #f7f6f3;
+    --card: #ffffff;
+    --ink: #16181d;
+    --muted: #5c6270;
+    --line: #e3e0da;
+    --red: #c62f2f;
+    --red-dark: #a82424;
+    --green: #1f9d63;
+    --shadow: 0 1px 2px rgba(22, 24, 29, .06), 0 12px 32px rgba(22, 24, 29, .07);
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101216;
+      --card: #181b21;
+      --ink: #eceef2;
+      --muted: #9aa3b2;
+      --line: #2a2f38;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  a { color: var(--red); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: .88em; background: rgba(127, 127, 127, .13); padding: .12em .4em; border-radius: 5px; }
+
+  .hero {
+    background: linear-gradient(160deg, #1b1f27 0%, #232833 55%, #2c323d 100%);
+    color: #f2f4f8;
+    padding: 56px 0 40px;
+  }
+  .wrap { width: min(860px, calc(100% - 40px)); margin: 0 auto; }
+  .brand {
+    display: inline-flex; align-items: center; gap: 10px;
+    margin: 0 0 18px; font-size: 14px; letter-spacing: .14em; text-transform: uppercase; color: #b9c1cf;
+  }
+  .brand::before { content: ""; width: 26px; height: 3px; border-radius: 2px; background: var(--red); }
+  .hero h1 { margin: 0 0 14px; font-size: clamp(25px, 4.2vw, 37px); line-height: 1.28; letter-spacing: -.01em; text-wrap: balance; max-width: 19em; }
+  .hero p.lede { margin: 0; color: #c3cad6; font-size: 16px; max-width: 40em; }
+  .platforms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .tag {
+    font-size: 13px; padding: 5px 11px; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .18); color: #d8dee8;
+  }
+
+  main { padding: 34px 0 0; }
+  section { margin-bottom: 34px; }
+  h2 { font-size: 20px; margin: 0 0 14px; letter-spacing: -.01em; }
+
+  .release {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); overflow: hidden;
+  }
+  .release-head {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px;
+    padding: 20px 22px 0;
+  }
+  .version { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  .date { color: var(--muted); font-size: 14px; }
+  .latest-pill {
+    font-size: 12px; font-weight: 600; color: #fff; background: var(--green);
+    padding: 3px 9px; border-radius: 999px; letter-spacing: .02em;
+  }
+  .highlights { padding: 14px 22px 4px; margin: 0; color: var(--muted); font-size: 15px; }
+  .highlights li { margin-bottom: 4px; }
+
+  .downloads { display: grid; gap: 10px; padding: 14px 22px 22px; }
+  .dl {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px;
+    background: color-mix(in srgb, var(--card) 88%, var(--bg));
+  }
+  .dl:target, .dl:hover { border-color: color-mix(in srgb, var(--red) 40%, var(--line)); }
+  .dl-icon {
+    width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px;
+    display: grid; place-items: center; font-size: 17px; font-weight: 700;
+    background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red);
+  }
+  .dl[data-kind="android"] .dl-icon { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
+  .dl[data-kind="source"] .dl-icon { background: rgba(127, 127, 127, .14); color: var(--muted); }
+  .dl-main { flex: 1 1 240px; min-width: 0; }
+  .dl-name { font-weight: 600; }
+  .dl-meta { color: var(--muted); font-size: 13.5px; word-break: break-all; }
+  .dl-meta .sum { font-family: var(--mono); font-size: 12px; }
+  .dl-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 42px; padding: 0 16px; border-radius: 9px;
+    font: inherit; font-size: 14.5px; font-weight: 600; cursor: pointer;
+    border: 1px solid transparent; text-decoration: none !important; white-space: nowrap;
+  }
+  .btn-primary { background: var(--red); color: #fff; }
+  .btn-primary:hover { background: var(--red-dark); }
+  .btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  .btn-ghost:hover { border-color: var(--muted); }
+  .btn-small { min-height: 34px; padding: 0 11px; font-size: 13px; }
+
+  .install { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 20px 22px; box-shadow: var(--shadow);
+  }
+  .card h3 { margin: 0 0 4px; font-size: 17px; }
+  .card .sub { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .steps { margin: 0; padding-left: 20px; }
+  .steps li { margin-bottom: 7px; }
+  .note { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: rgba(198, 47, 47, .07); font-size: 14px; color: var(--muted); }
+
+  .log { display: grid; gap: 10px; }
+  details.entry {
+    background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 0 18px;
+  }
+  details.entry > summary {
+    cursor: pointer; padding: 14px 0; font-weight: 600; list-style: none;
+    display: flex; align-items: baseline; gap: 10px;
+  }
+  details.entry > summary::-webkit-details-marker { display: none; }
+  details.entry > summary .v { font-family: var(--mono); font-size: 14px; }
+  details.entry > summary .d { color: var(--muted); font-weight: 400; font-size: 13.5px; }
+  details.entry > summary .brief {
+    flex: 1 1 0; min-width: 0; color: var(--muted); font-weight: 400; font-size: 13.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  details.entry[open] > summary .brief { display: none; }
+  details.entry[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+  details.entry ul { margin: 0 0 16px; padding-left: 20px; }
+  details.entry li { margin-bottom: 6px; }
+  .more { text-align: center; color: var(--muted); font-size: 14px; }
+
+  .faq { display: grid; gap: 10px; }
+  .faq details { background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 0 18px; }
+  .faq summary { cursor: pointer; padding: 14px 0; font-weight: 600; }
+  .faq p { margin: 0 0 14px; color: var(--muted); }
+
+  footer {
+    border-top: 1px solid var(--line); margin-top: 12px; padding: 26px 0 46px;
+    color: var(--muted); font-size: 14px;
+  }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: space-between; }
+  footer nav { display: flex; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 560px) {
+    .hero { padding: 42px 0 32px; }
+    .dl { gap: 10px; }
+    .dl-icon { width: 32px; height: 32px; flex-basis: 32px; font-size: 14px; border-radius: 9px; }
+    .dl-main { flex: 1 1 140px; }
+    .dl-actions { width: 100%; }
+    .dl-actions .btn { flex: 1 1 auto; }
+    details.entry > summary { flex-wrap: wrap; }
+    details.entry > summary .brief { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="brand">Ease RYM</p>
+    <h1>在 Rate Your Music 上，顺手用网易云与 QQ 音乐</h1>
+    <p class="lede">搜索、试听、收藏专辑、读评论、加入歌单；把 RYM 的 list 一次导进歌单，专辑首曲直接读 RYM 原专辑页的曲目表。</p>
+    <div class="platforms">
+      <span class="tag">Chrome / Edge 桌面</span>
+      <span class="tag">安卓浏览器扩展</span>
+      <span class="tag">网易云 · QQ 音乐</span>
+      <span class="tag">不收集账号</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- 最新版本：由 scripts/publish-site.mjs 生成，勿手改块内文字 -->
+  <!--LATEST_START-->
+<section id="latest"><div class="release"><div class="release-head"><span class="version">v0.2.96</span></div><p>桌面版、安卓版和源码包见 <a href="https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.96">GitHub 发布页</a>。自行托管时先运行打包命令，再运行 npm run site 生成本站下载信息。</p></div></section>
+<!--LATEST_END-->
+
+  <section id="install">
+    <h2>安装</h2>
+    <div class="install">
+      <div class="card">
+        <h3>桌面版</h3>
+        <p class="sub">Chrome、Edge 等 Chromium 内核浏览器</p>
+        <ol class="steps">
+          <li>下载上面的桌面 ZIP，<strong>解压</strong>到一个固定目录（别删，扩展从这里加载）。</li>
+          <li>打开 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>），右上角开启「开发者模式」。</li>
+          <li>点「加载已解压的扩展程序」，选中含 <code>manifest.json</code> 的那个目录。</li>
+          <li>回到 RYM 页面刷新，点红色网易云图标即可。</li>
+        </ol>
+        <p class="note">更新时用新版本文件覆盖同一目录，再在扩展管理页点「重新加载」。保留原目录才能沿用已登录的账号和设置。</p>
+      </div>
+      <div class="card">
+        <h3>安卓版</h3>
+        <p class="sub">狐猴浏览器等支持「本地加载 ZIP」的安卓浏览器</p>
+        <ol class="steps">
+          <li>下载安卓 ZIP，<strong>保持 ZIP 原样</strong>，不要改成 APK 或 CRX。</li>
+          <li>浏览器菜单 → 扩展管理 → 开启开发者模式 → 本地安装 / 加载 ZIP，选中这个文件。</li>
+          <li>允许扩展访问 RYM 与音乐站点，刷新已打开的 RYM 页面。</li>
+        </ol>
+        <p class="note">安卓包是浏览器扩展而不是 App。它不共享手机 App 的登录态，需要在同一浏览器的官网登录；包内附 <code>INSTALL-ANDROID.txt</code>。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="changelog">
+    <h2>更新日志</h2>
+    <div class="log" id="releases">
+      <p class="more">正在读取版本记录…如果这里一直没有内容，说明 <code>releases.json</code> 没加载成功，可以直接看仓库里的更新日志。</p>
+    </div>
+  </section>
+
+  <section id="faq">
+    <h2>常见问题</h2>
+    <div class="faq">
+      <details>
+        <summary>扩展会不会拿到我的账号密码？</summary>
+        <p>不会。登录始终在你自己的浏览器里完成，扩展只复用当前浏览器的网易云 / QQ 音乐官网会话；它不收集、不上传账号密码，也没有自建服务器保存歌单。详情见<a href="privacy.html">隐私说明</a>。</p>
+      </details>
+      <details>
+        <summary>为什么下载的是 ZIP，不是安装程序？</summary>
+        <p>Chrome 扩展和安卓浏览器扩展都是用 ZIP 或解压目录安装的，官方商店之外没有「双击安装」的形式。桌面版解压后加载目录，安卓版直接把 ZIP 交给浏览器的本地安装入口。</p>
+      </details>
+      <details>
+        <summary>更新后账号和设置还在吗？</summary>
+        <p>在。只要覆盖同一个扩展目录并重新加载，扩展的存储、登录态与设置都会保留；不要先卸载再装。</p>
+      </details>
+      <details>
+        <summary>国内访问和下载慢怎么办？</summary>
+        <p>本站是纯静态页面，只有几个几百 KB 的文件，正常网络下应该很快。如果打不开或下载中断，可以换用页面底部提供的备用下载地址，或稍后重试。</p>
+      </details>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Ease RYM · 浏览器扩展 · 不收集账号与隐私</span>
+    <nav>
+      <a href="https://github.com/wangjaques478-b1t/Ease-RYM">源码</a>
+      <a href="changelog.html">完整更新日志</a>
+      <a href="privacy.html">隐私说明</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  // 复制校验值
+  document.addEventListener('click', function (event) {
+    var btn = event.target.closest && event.target.closest('[data-copy]');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy');
+    var done = function () {
+      var old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(function () { btn.textContent = old; }, 1400);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { window.prompt('复制这个校验值：', text); });
+    } else {
+      window.prompt('复制这个校验值：', text);
+    }
+  });
+
+  var box = document.getElementById('releases');
+  if (!box) return;
+  var MAX = 8;
+  fetch('releases.json?v=' + Date.now(), { cache: 'no-store' })
+    .then(function (res) { if (!res.ok) throw new Error(res.status); return res.json(); })
+    .then(function (data) {
+      var list = (data.releases || []).slice(0, MAX);
+      if (!list.length) throw new Error('empty');
+      box.innerHTML = list.map(function (rel, i) {
+        var items = (rel.notes || []).map(function (note) {
+          return '<li>' + escapeText(note) + '</li>';
+        }).join('');
+        var first = (rel.notes || [])[0] || '';
+        if (first.length > 46) first = first.slice(0, 46) + '…';
+        return '<details class="entry"' + (i === 0 ? ' open' : '') + '>' +
+          '<summary><span class="v">v' + escapeText(rel.version) + '</span>' +
+          '<span class="d">' + escapeText(rel.date || '') + '</span>' +
+          '<span class="brief">' + escapeText(first) + '</span></summary>' +
+          '<ul>' + items + '</ul></details>';
+      }).join('') + '<p class="more">更早的版本记录见<a href="changelog.html">完整更新日志</a>。</p>';
+    })
+    .catch(function () {
+      box.innerHTML = '<p class="more">版本记录没能加载。可以到 <a href="https://github.com/wangjaques478-b1t/Ease-RYM/releases">Releases</a> 或<a href="changelog.html">完整更新日志</a>查看。</p>';
+    });
+
+  function escapeText(text) {
+    return String(text).replace(/[&<>"]/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch];
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -13,23 +13,24 @@
 importScripts('lib/platform.js', 'lib/vendor/qrcode.min.js', 'lib/weapi.js', 'lib/session-cookie.js', 'lib/page-request.js', 'lib/offscreen-session.js', 'lib/web-session.js', 'lib/album-comments.js', 'lib/playlists.js', 'lib/list-import-service.js', 'lib/migration-service.js', 'lib/author.js', 'lib/search.js', 'lib/netease.js', 'lib/release-badges.js', 'lib/official-login.js');
 
 const DEFAULT_BASE = 'http://127.0.0.1:16300';
-importScripts('lib/spotify.js', 'lib/album-metadata.js');
-let spotify;
-function getSpotify() { return spotify ||= NESpotify.create({ browser: chrome }); }
-let albumMetadata;
+importScripts('lib/qqmusic.js', 'lib/qq-account.js');
+let qqMusic;
+let qqAccount;
+function getQQAccount(){return qqAccount ||= QQAccount.create({metadata:qqMusic});}
+importScripts('lib/deezer.js', 'lib/album-metadata.js', 'lib/album-songs-jobs.js');
+importScripts('lib/collection-print.js','lib/print-request.js');
+let albumMetadata, albumSongsJobs;
+function getAlbumMetadata() {
+  return albumMetadata ||= NEAlbumMetadata.create({store:chrome.storage.local,
+    canFallback:()=>chrome.permissions.contains({origins:NEAlbumMetadata.origins}),
+    request:url=>fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(12000),headers:{Accept:'application/json'}})});
+}
 async function lookupAlbumMetadata(pathname, options) {
-  if (options.method && options.method !== 'GET') return { ok: false, message: '首曲查询只支持 GET' };
-  const canFallback = () => chrome.permissions.contains({ origins: NEAlbumMetadata.origins });
-  if (!await canFallback() && !(globalThis.NESpotify && (await getSpotify().status()).connected)) {
-    return { ok: false, message: '请先点击扩展图标，在弹窗中点击「启用外部曲库查询」并允许访问 iTunes，或连接 Spotify，然后重新生成文本。' };
-  }
-  albumMetadata ||= NEAlbumMetadata.create({ store: chrome.storage.local, canFallback,
-    spotifyLookup: (title, artist) => globalThis.NESpotify ? getSpotify().lookup(title, artist) : null, request: url => fetch(url, {
-    credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(12000),
-    headers: { Accept: 'application/json', 'User-Agent': 'EaseRYM/0.2.43 (public album metadata)' },
-  }) });
+  if (options.method && options.method !== 'GET') return { ok: false, message: '代表曲查询只支持 GET' };
   const query = new URL(pathname, 'https://metadata.local').searchParams;
-  return albumMetadata.resolve(query.get('title'), query.get('artist'));
+  const result = await getAlbumMetadata().resolve(query.get('title'), query.get('artist'));
+  
+  return result;
 }
 const OFFICIAL_LOGIN_ALARM = 'ne_official_login_check';
 let officialLogin = null;
@@ -73,10 +74,11 @@ if (chrome.alarms?.onAlarm) chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 async function getSettings() {
-  const s = await chrome.storage.local.get(['bridgeUrl', 'playMode', 'mode', 'androidLinkMode']);
+  const s = await chrome.storage.local.get(['bridgeUrl', 'playMode', 'mode', 'androidLinkMode', 'musicProvider']);
   return {
     bridgeUrl: String(s.bridgeUrl || DEFAULT_BASE).replace(/\/+$/, ''),
     playMode: s.playMode || 'client',
+    musicProvider: s.musicProvider === 'qq' ? 'qq' : 'netease',
     // 安卓包没有本地服务与 offscreen，只能走官网会话。
     mode: globalThis.NEPlatform?.isAndroid ? 'pure' : s.mode || 'pure',
     androidLinkMode: s.androidLinkMode === 'intent' ? 'intent' : 'scheme',
@@ -227,7 +229,8 @@ async function callNativeApi(pathname, options = {}) {
 
 async function callApi(pathname, options = {}) {
   // 公开曲目资料独立于网易云登录、搜索冷却及连接模式，不走网易云或本地后端。
-  if (String(pathname).split('?')[0] === '/metadata/album-first') return lookupAlbumMetadata(pathname, options);
+  if (String(pathname).split('?')[0] === '/metadata/album-representative') return lookupAlbumMetadata(pathname, options);
+  if (String(pathname).split('?')[0] === '/metadata/album-first') return {ok:false,message:'旧首曲查询已停用，请刷新页面后使用 Deezer 代表曲查询'};
   const { mode } = await getSettings();
 
   let result = await callBackendApi(pathname, options);
@@ -248,6 +251,7 @@ async function callApi(pathname, options = {}) {
 }
 
 async function getReleaseBadge(msg) {
+  if ((await getSettings()).musicProvider === 'qq') return { ok: true, collected: false };
   const { mode } = await getSettings();
   let state = await NEReleaseBadges.read(msg.pathname, mode);
   // 旧版本只有专辑 ID、没有 RYM 页面关联。首次访问时用精确匹配补齐，
@@ -295,16 +299,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       switch (msg && msg.type) {
-        case 'spotifyStatus':
-        case 'spotifyConnect':
-        case 'spotifyDisconnect': {
-          // 授权令牌仅留在后台 session 存储；网页脚本不能发起授权或断开。
-          if (!sender?.url?.startsWith(chrome.runtime.getURL(''))) throw new Error('请在扩展弹窗操作 Spotify 连接');
-          const service = getSpotify();
-          sendResponse(await (msg.type === 'spotifyStatus' ? service.status()
-            : msg.type === 'spotifyConnect' ? service.connect(msg.clientId) : service.disconnect()));
-          break;
+        case 'albumSongsStart':
+        case 'albumSongsStatus':
+        case 'albumSongsStop': {
+          const from = new URL(sender?.url || 'about:blank');
+          const own = sender?.url?.startsWith(chrome.runtime.getURL(''));
+          if (!own && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或 RYM 面板查询 Deezer 代表曲');
+          const owner = JSON.stringify([sender.tab?.id ?? 'extension', sender.documentId || sender.url]);
+          albumSongsJobs ||= NEAlbumSongsJobs.create({ service: getAlbumMetadata, session: chrome.storage.session,
+            allowed: () => chrome.permissions.contains({ origins: NEAlbumMetadata.origins }) });
+          sendResponse(await albumSongsJobs.handle(msg, owner)); break;
         }
+        case 'rymPrintFetch': {
+          if(!sender?.url?.startsWith(chrome.runtime.getURL('')))throw Error('请在扩展评分批处理页面读取打印清单');
+          sendResponse(await NEPrintRequest.read({url:msg.url,browser:chrome}));break;
+        }
+        case 'rymPrintContext': {
+          if(!sender?.url?.startsWith(chrome.runtime.getURL('')))throw Error('请在扩展评分批处理页面检查读取环境');
+          sendResponse(await NEPrintRequest.context({browser:chrome}));break;
+        }
+        case 'qqApi':
+          qqMusic ||= QQMusic.create({
+            searchRpc:(module,method,param)=>getQQAccount().search(module,method,param),
+            searchScope:()=>getQQAccount().searchScope(),
+          });
+          if (/^\/(?:login|playlists|playlist|favourite|follow)(?:\/|\?|$)/.test(msg.path || '')) {
+            if (sender?.url) {
+              const from = new URL(sender.url), own = sender.url.startsWith(chrome.runtime.getURL(''));
+              if (!own && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或 RYM 音乐面板操作 QQ 账号');
+            }
+            qqAccount ||= QQAccount.create({metadata:qqMusic});
+            sendResponse(await qqAccount.handle(msg.path,msg.options));
+          } else sendResponse(await qqMusic.handle(msg.path, msg.options));
+          break;
         case 'startOfficialLogin':
           sendResponse(await getOfficialLogin().begin({ open: msg.open !== false }));
           break;
@@ -354,7 +381,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         case 'getSettings': {
           const s = await getSettings();
-          sendResponse({ bridgeUrl: s.bridgeUrl, playMode: s.playMode, mode: s.mode, androidLinkMode: s.androidLinkMode });
+          sendResponse({ bridgeUrl: s.bridgeUrl, playMode: s.playMode, mode: s.mode, androidLinkMode: s.androidLinkMode, musicProvider: s.musicProvider });
           break;
         }
         case 'ping': {

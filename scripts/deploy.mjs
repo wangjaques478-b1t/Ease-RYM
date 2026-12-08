@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { isRetiredMetadata, RETIRED_METADATA_FILES } from './lib/retired-metadata.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'extension');
@@ -53,6 +54,7 @@ fs.cpSync(target, backup, { recursive: true, errorOnExist: true, force: false })
 function files(dir, base = '') {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const name = path.join(base, entry.name);
+    if(isRetiredMetadata(name))return [];
     if (entry.isSymbolicLink()) throw new Error('不部署符号链接：' + name);
     return entry.isDirectory() ? files(path.join(dir, entry.name), name) : [name];
   });
@@ -64,10 +66,10 @@ for (const name of names) {
   fs.copyFileSync(path.join(source, name), dest);
 }
 // 只清理用户明确停用且源码已删除的旧彩蛋脚本；旧文件已包含在上述完整备份中。
-const retired = ['lib/secret-note.js'];
+const retired = ['lib/secret-note.js', 'lib/rym-reader.js', ...RETIRED_METADATA_FILES];
 for (const name of retired) {
   const dest = path.resolve(target, name);
-  if (!dest.startsWith(path.resolve(target) + path.sep) || fs.existsSync(path.join(source, name))) {
+  if (!dest.startsWith(path.resolve(target) + path.sep) || names.some(n=>n.replaceAll(path.sep,'/')===name)) {
     throw new Error('停用文件路径校验失败：' + name);
   }
   if (fs.existsSync(dest)) {

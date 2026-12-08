@@ -623,12 +623,13 @@ async function route(req, res) {
     } catch (err) { return json(res, 200, { ok: false, message: err.message || '导入失败' }); }
   }
 
-  if (p === '/playlists' || p === '/playlist/add') {
-    if (p === '/playlist/add' && !requireJsonPost(req, res)) return;
+  if (p === '/playlists' || p === '/playlist/add' || p === '/playlist/create') {
+    if (p !== '/playlists' && !requireJsonPost(req, res)) return;
     try {
       const service = Playlists.create({ account: fetchProfile, album: albumDetail,
         call: (pathname, payload) => weapi(pathname, { ...payload, csrf_token: csrf() }) });
-      const out = p === '/playlists' ? await service.list(url.searchParams) : await service.add(await readBody(req));
+      const out = p === '/playlists' ? await service.list(url.searchParams)
+        : p === '/playlist/create' ? await service.createPlaylist(await readBody(req)) : await service.add(await readBody(req));
       return json(res, 200, out);
     } catch (err) {
       return json(res, 200, { ok: false, message: err.message || '歌单操作失败' });

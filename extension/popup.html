@@ -163,44 +163,39 @@
     Android 版 · 在同一浏览器的网易云官网完成登录，App 登录不会自动共享。
   </div>
 
+  <div class="section">
+    <label for="music-provider">RYM 音乐平台</label>
+    <select id="music-provider" style="width:100%;padding:10px;margin-top:6px;font:inherit">
+      <option value="netease">网易云音乐</option>
+      <option value="qq">QQ 音乐</option>
+    </select>
+    <p id="provider-hint" class="sub" role="status">QQ 音乐无需额外服务。在同一浏览器的 QQ 官网登录后检测账号，即可收藏和录入歌单。</p>
+    <div id="qq-account-box" hidden>
+      <h3>QQ 音乐账号</h3>
+      <p id="qq-account-status" role="status">尚未检测</p>
+      <button id="qq-login-open">登录 QQ 音乐</button>
+      <button id="qq-login-check">检测 / 连接账号</button>
+      <button id="qq-login-disconnect">断开 QQ 连接</button>
+      <button id="qq-login-diagnostic">登录诊断</button>
+      <p id="qq-login-diagnostic-text" class="sub" role="status"></p>
+      <p class="sub">在官网完成 QQ / 微信扫码后，点击检测。断开只停用扩展连接，不退出官网账号。下方账号设置属于网易云。</p>
+      <p class="sub">首次连接需补充 qq.com 根域及 HTTP/HTTPS Cookie 读取权限，以读取官网的普通 Cookie。只读取 QQ 音乐登录字段；实际接口请求始终使用 HTTPS。</p>
+    </div>
+  </div>
   <div id="view" class="section"></div>
+  <div class="section">
+    <h3>评分批量迁移</h3>
+    <p class="sub">直接选择 RYM 用户和评分范围，读取清单并批量处理，无需先打开 RYM 打印页。</p>
+    <button id="rating-workspace" class="wide">打开评分批处理</button>
+  </div>
   <details class="catalog" id="catalog-settings">
     <summary>曲库查询</summary>
     <div class="catalog-content">
-    <div class="catalog-row">
-      <span class="catalog-label">RYM 专辑曲目表</span>
-      <span class="catalog-state" data-state="ready">默认来源</span>
-    </div>
-    <p>list 专辑先复用已缓存首曲，再读取 RYM 曲目表的第一首（含前奏）。结果缓存 30 天。</p>
-    <div class="catalog-source">
-      <div class="catalog-row">
-        <span class="catalog-label">Spotify · 首选备用</span>
-        <span id="spotify-state" class="catalog-state" role="status">读取状态中…</span>
-      </div>
-      <p>RYM 未取得首曲时，优先使用已连接的 Spotify。</p>
-      <details id="spotify-settings">
-        <summary>配置 Spotify 连接</summary>
-        <div class="catalog-form">
-          <label for="spotify-client-id">Spotify Client ID</label>
-          <input id="spotify-client-id" type="text" maxlength="32" placeholder="32 位 Client ID" />
-          <p>在 Spotify Developer 的 Redirect URIs 登记：</p>
-          <input id="spotify-redirect" type="text" readonly aria-label="Spotify 回调地址" />
-          <button id="spotify-connect" class="wide">连接 Spotify</button>
-          <button id="spotify-disconnect" class="wide hidden">断开 Spotify</button>
-          <p id="spotify-hint" role="status">只查询专辑和首曲，不读取或修改 Spotify 歌单；无需 Client Secret。浏览器重启后需重新连接。</p>
-        </div>
-      </details>
-    </div>
-    <div class="catalog-source">
-      <div class="catalog-row">
-        <span class="catalog-label">iTunes · 后备查询</span>
-        <span id="metadata-state" class="catalog-state" role="status">读取权限中…</span>
-      </div>
-      <p>Spotify 未连接或未取得首曲时，使用已启用的 iTunes。</p>
-      <button id="metadata-enable" class="wide" disabled>启用外部曲库查询</button>
-      <p id="metadata-hint" role="status">启用后允许访问 iTunes，仅发送专辑名和艺人。</p>
-    </div>
-    <p class="catalog-source">生成 list 清单不调用网易云搜索；核对后将歌曲文本交给网易云批量迁移。</p>
+    <div class="catalog-row"><span class="catalog-label">Deezer · 唯一代表曲来源</span><span id="metadata-state" class="catalog-state" role="status">读取权限中…</span></div>
+    <p>只发送专辑名和艺人，选择所属专辑匹配的歌曲。无需账号或 Key，不查询其他曲库，不读取 RYM 专辑曲目表。</p>
+    <button id="metadata-enable" class="wide" disabled>启用 Deezer 查询</button>
+    <p id="metadata-hint" role="status">启用后允许访问 api.deezer.com。查询结果核对后本机缓存 30 天。</p>
+    <p class="catalog-source">未匹配项默认收起，可选择一张并打开其 RYM 页面。核对后的歌曲文字只在明确确认后交给网易云迁移。</p>
     </div>
   </details>
 
@@ -272,7 +267,7 @@
   <script src="lib/playback.js"></script>
   <script src="lib/author.js"></script>
   <script src="lib/author-links.js"></script>
-  <script src="lib/spotify-ui.js"></script>
   <script src="popup.js"></script>
+  <script src="lib/provider-controls.js"></script>
 </body>
 </html>

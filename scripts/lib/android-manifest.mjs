@@ -2,7 +2,7 @@
  * 安卓包的 manifest 变换：同一份源码，只改这里列出的字段。
  * 保持纯函数，方便测试直接拿桌面 manifest 断言结果。
  */
-const ANDROID_PERMISSIONS = ['storage', 'cookies', 'alarms', 'webRequest', 'declarativeNetRequest', 'scripting', 'identity'];
+const ANDROID_PERMISSIONS = ['storage', 'cookies', 'alarms', 'webRequest', 'declarativeNetRequest', 'scripting'];
 const ANDROID_HOSTS = ['https://music.163.com/*', 'https://interface.music.163.com/*'];
 // 手机侧没有本地服务、没有原生消息宿主，也没有 offscreen 文档；这些文件不打进安卓包。
 const DESKTOP_ONLY_FILES = new Set(['offscreen.html', 'offscreen.js', 'offscreen-frame.js']);
@@ -31,7 +31,8 @@ export function androidManifest(base, packageVersion) {
     description: '在安卓浏览器逛 RYM，搜索网易云专辑、打开 App、查看收藏；支持把 RYM list 导入网易云歌单。',
     permissions,
     host_permissions: Array.from(hosts),
-    content_scripts: [{ ...base.content_scripts[0], js }, ...(base.content_scripts || []).slice(1)],
+    content_scripts: [{ ...base.content_scripts[0], js }, ...(base.content_scripts || []).slice(1)
+      .filter(group => !(group.js || []).some(file => DESKTOP_ONLY_FILES.has(file)))],
     options_ui: { page: 'popup.html', open_in_tab: true },
     minimum_chrome_version: '109',
   };

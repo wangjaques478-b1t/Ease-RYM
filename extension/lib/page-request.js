@@ -14,9 +14,10 @@ globalThis.NEPageRequest = async function (spec) {
       const init = { method: spec.method || 'GET', credentials: 'include', cache: 'no-store',
         redirect: 'error', signal: controller.signal, headers: {} };
       let form = spec.form;
-      // CSRF 和加密都在同一页面完成，避免后台旧 Cookie 和官网的新会话混用。
+      // 内部框架请求的 Cookie 由 nonce 专用规则提供，必须使用同一份凭据的 CSRF。
+      // document.cookie 可能属于框架自然会话，不能覆盖后台实际发送的 Cookie 对应值。
       let csrf = spec.csrf || '';
-      try { csrf = (document.cookie.match(/(?:^|;\s*)__csrf=([^;]*)/) || [])[1] || csrf; }
+      try { if (!spec.nonce) csrf = (document.cookie.match(/(?:^|;\s*)__csrf=([^;]*)/) || [])[1] || csrf; }
       catch (_) { /* 浏览器限制第三方 document.cookie 时，使用后台读取的同一会话 CSRF。 */ }
       if (spec.payload) {
         form = await self.NEWeapi.weapiForm({ ...spec.payload, csrf_token: csrf });

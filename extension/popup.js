@@ -4,6 +4,7 @@
 const view = document.getElementById('view');
 const bridgeInput = document.getElementById('bridge');
 const saveBtn = document.getElementById('save');
+document.getElementById('rating-workspace')?.addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('ratings.html')}));
 // 安卓安装包没有工具栏弹窗，popup.html 会作为标签页打开：换成手机可读的说明与入口。
 const isAndroid = Boolean(globalThis.NEPlatform?.isAndroid);
 if (isAndroid) {
@@ -21,7 +22,7 @@ if (isAndroid) {
 }
 const metadataEnable = document.getElementById('metadata-enable');
 if (metadataEnable) {
-  const origins = ['https://itunes.apple.com/*'];
+  const origins = ['https://api.deezer.com/*'];
   const showMetadataPermission = allowed => {
     metadataEnable.disabled = allowed;
     metadataEnable.hidden = allowed;
@@ -29,8 +30,8 @@ if (metadataEnable) {
     state.textContent = allowed ? '已启用' : '未启用';
     state.dataset.state = allowed ? 'ready' : '';
     document.getElementById('metadata-hint').textContent = allowed
-      ? '已允许访问 iTunes，仅在需要后备查询时使用。'
-      : '启用后允许访问 iTunes，仅发送专辑名和艺人。';
+      ? '已允许访问 Deezer。可在评分批处理或 list 查询代表曲，核对保存后生成迁移文本。'
+      : '启用后只向 Deezer 发送专辑名和艺人，无需登录或 Key。';
   };
   chrome.permissions?.contains({ origins }).then(showMetadataPermission).catch(() => {
     metadataEnable.disabled = false;
@@ -45,7 +46,7 @@ if (metadataEnable) {
       const allowed = await chrome.permissions.request({ origins });
       showMetadataPermission(allowed);
       document.getElementById('metadata-hint').textContent = allowed
-        ? '已启用 iTunes 后备查询。返回 RYM list 可重新生成迁移文本。'
+        ? '已启用 Deezer 查询。返回评分批处理或 list 查询并核对代表曲。'
         : '未获得访问权限。可以稍后重新启用；登录、播放和已有迁移任务不受影响。';
     } catch (err) { document.getElementById('metadata-hint').textContent = err.message || '申请访问权限失败'; }
   });
@@ -210,6 +211,7 @@ function setQrHint(text, isErr) {
 
 // ------------------------------------------------------------------ 流程
 async function refresh() {
+  if (document.getElementById('music-provider')?.value === 'qq') return;
   stopPoll();
   const run = loginRun;
   showLoading();

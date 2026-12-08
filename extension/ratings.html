@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ease RYM · 评分批处理</title>
+<style>
+*{box-sizing:border-box}body{max-width:860px;margin:32px auto;padding:0 20px 60px;font:15px/1.7 system-ui,sans-serif;color:#303036;background:#fafafa}h1{font-size:25px;margin-bottom:4px}h2{font-size:18px}p{margin:10px 0}button,select,input,textarea{font:inherit}button{padding:8px 13px;border:1px solid #ddd;border-radius:7px;background:#fff;cursor:pointer;margin:4px 8px 4px 0;color:inherit}button:hover{background:#f5f1ed}button:disabled{opacity:.5;cursor:default}input:not([type=checkbox]),select{max-width:100%;padding:8px;border:1px solid #ccc;border-radius:6px}input[type=file]{width:100%}textarea{display:block;width:100%;min-height:130px;padding:12px;border:1px solid #ddd;border-radius:7px;margin:10px 0}.source,.rating-sync{padding:20px;background:white;border:1px solid #e5e5e8;border-radius:12px;margin:18px 0}label{display:block}label:has(input[type=checkbox]){margin:10px 0}details{padding:12px 0}summary{cursor:pointer;font-weight:600}a{color:#935d2b}.sub,.playlist-help{font-size:13px;color:#75757d}.error{color:#b31c24}.playlist-title{font-weight:700;font-size:18px}.list-migration{border-top:1px solid #ddd;padding-top:14px;margin-top:20px}#source-status{white-space:pre-line}
+</style></head><body>
+<h1>评分批处理</h1><p class="sub">选择 RYM 用户，一次读取全部或指定星级的清单；只用 Deezer 批量查代表曲，核对后生成网易云迁移文本。</p>
+<p class="sub">读取时优先借用已打开的普通 RYM 页，不跳转到打印页。若后台被站点拦截，请保留任意正常 RYM 页打开后重试；站点要求验证时需在网页完成。</p>
+<section class="source"><label for="source-user">RYM 用户名</label><input id="source-user" type="text" autocomplete="off" maxlength="100" placeholder="输入 RYM 用户名"><button id="source-load">使用这个用户的清单</button>
+<p class="sub">这里选择的是清单来源，不代表已登录该 RYM 用户。迁移时使用扩展中已连接的网易云账号。</p>
+<button id="print-permission">启用后台读取 RYM</button><p id="source-status" role="status"></p></section>
+<main id="workspace"></main>
+<script src="lib/collection-print.js"></script><script src="lib/rating-sync.js"></script><script src="lib/rating-library.js"></script><script src="lib/album-songs-ui.js"></script><script src="lib/rating-text.js"></script><script src="ratings.js"></script>
+</body></html>

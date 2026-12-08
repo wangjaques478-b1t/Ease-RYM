@@ -102,3 +102,42 @@ test('an unnumbered leading row never stands in for a later numbered track',()=>
   assert.throws(()=>RYM.parse(doc,entry,entry.url),/不是从首曲开始（2\.）/);
 });
 
+test('slow RYM responses overlap up to three in flight, preserve start spacing, and release slots',async()=>{
+  const finishes=[];let active=0,peak=0;
+  const h=fixture({fetch:()=>new Promise(resolve=>{active++;peak=Math.max(peak,active);finishes.push(()=>{active--;resolve(documentFixture());});})});
+  const pending=Promise.all(Array.from({length:6},(_,i)=>h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','parallel-'+i)})));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.pages.length,3);assert.equal(active,3);
+  finishes[1]();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.pages.length,4);
+  const done=new Set([1]);
+  while(done.size<6){
+    for(let i=0;i<finishes.length;i++)if(!done.has(i)){done.add(i);finishes[i]();}
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  await pending;assert.equal(peak,3);assert.equal(active,0);
+  for(let i=1;i<h.pages.length;i++)assert.ok(h.pages[i].time-h.pages[i-1].time>=350);
+});
+
+test('a fetch failure retains batch pause after fallback has no result, instead of classifying each queued album as missing',async()=>{
+  const h=fixture({fetch:()=>{throw new TypeError('Failed to fetch');},external:()=>({ok:true,found:false,reason:'iTunes 未返回首曲'})});
+  const results=await Promise.allSettled(Array.from({length:6},(_,i)=>h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','blocked-'+i)})));
+  assert.ok(results.every(x=>x.status==='rejected'&&x.reason.batchPaused===true));
+  assert.ok(h.pages.length<=3);assert.match(results[0].reason.message,/Failed to fetch.*iTunes/);
+});
+
+test('a normally displayed release can populate the shared cache without refetching the page',async()=>{
+  const h=fixture();const store={set:async values=>Object.assign(h.data,values)};
+  await RYM.remember(documentFixture('1','Known Intro','Actual Singer'),h.album,h.album.url,store);
+  const result=await h.service.resolve(h.album);
+  assert.equal(result.title,'Known Intro');assert.equal(result.artist,'Actual Singer');assert.equal(h.pages.length,0);assert.equal(h.external.length,0);
+});
+
+test('cachedMany loads saved songs in one storage read even when early albums have no cache',async()=>{
+  let reads=0;
+  const source='https://bulk-cache.rateyourmusic.com/list/u/a/';
+  const entries=Array.from({length:471},(_,i)=>({title:'Album '+i,artist:'A',url:new URL('/release/album/a/b-'+i+'/',source).href}));
+  const data={};for(const entry of entries.slice(-73))data['ne_rym_first_track_v1:'+entry.url]={expires:Date.now()+60000,result:{title:'Intro',artist:'A'}};
+  const service=RYM.create({base:source,storage:{get:async keys=>{reads++;return Object.fromEntries(keys.map(key=>[key,data[key]]));}},fetchPage:async()=>{throw Error('No network expected');}});
+  const saved=await service.cachedMany(entries);assert.equal(reads,1);assert.equal(saved.filter(Boolean).length,73);assert.equal(saved[0],null);
+});
+

@@ -66,11 +66,18 @@
   function primeSettings() {
     getSettings().then((s) => {
       settingsCache = s;
+      paintProviderEntries();
       globalThis.NEPlayback?.setAndroidLinkMode?.(s.androidLinkMode);
     }).catch(() => {});
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.musicProvider) {
+      settingsCache = Object.assign({}, settingsCache, { musicProvider: changes.musicProvider.newValue });
+      closePanel();
+      globalThis.QQPanel?.close();
+      paintProviderEntries();
+    }
     if (area === 'local' && changes.playMode) {
       settingsCache = Object.assign({}, settingsCache, { playMode: changes.playMode.newValue || 'client' });
     }
@@ -316,6 +323,7 @@
   }
 
   function refreshEntryBadge(btn, force = false, resolve = true) {
+    if (settingsCache?.musicProvider === 'qq') { paintProviderEntries(); return; }
     const pathname = location.pathname;
     if (!force && btn.__badgePath === pathname) return;
     btn.__badgePath = pathname;
@@ -324,7 +332,7 @@
     try {
       chrome.runtime.sendMessage({ type: 'getReleaseBadge', pathname,
         ctx: btn.__ctx, query: buildQuery(btn.__ctx), resolve }, (res) => {
-        if (chrome.runtime.lastError || btn.__badgeToken !== token || location.pathname !== pathname) return;
+        if (chrome.runtime.lastError || btn.__badgeToken !== token || location.pathname !== pathname || settingsCache?.musicProvider === 'qq') return;
         if (res?.ok) setEntryBadge(btn, res.collected === true);
       });
     } catch (_) { /* 扩展被重新加载时，保留入口供页面刷新后恢复。 */ }
@@ -534,16 +542,52 @@
   }
 
   function injectAll() {
+    if(globalThis.NECollectionPrint?.scope(location.href)&&!document.getElementById('rym-netease-print-slot')){
+      const heading=document.querySelector('h3');
+      if(heading){
+        const btn=buildButton({type:'rating-print',title:'打印评分清单'});btn.id='rym-netease-print-slot';
+        btn.title='整批处理评分清单';btn.setAttribute('aria-label','整批处理评分清单');
+        btn.style.cssText='display:inline-flex;width:auto;height:34px;padding:4px 12px;gap:8px;font:14px sans-serif;';
+        btn.appendChild(document.createTextNode('整批处理评分清单'));heading.after(btn);
+      }
+    }
     injectAlbumButton();
     injectSongButton();
     injectListButton();
     injectArtistButton();
+    paintProviderEntries();
+  }
+
+  function paintProviderEntries() {
+    const qq = settingsCache?.musicProvider === 'qq';
+    for (const btn of document.querySelectorAll('.rym-netease-btn')) {
+      if(btn.id==='rym-netease-print-slot')continue;
+      const img = btn.querySelector('img.rym-netease-icon');
+      const src = chrome.runtime.getURL(qq ? 'icons/qq.svg' : 'icons/netease256.png');
+      if (img && img.src !== src) img.src = src;
+      const badge = btn.querySelector('.rym-netease-collection-badge');
+      if (badge) badge.hidden = qq;
+      if (qq) {
+        btn.classList.remove('rym-netease-btn--collected');
+        btn.title = 'Ease RYM：QQ 音乐搜索 / 查看曲目';
+        btn.setAttribute('aria-label', btn.title);
+        btn.setAttribute('data-qq-provider', 'true');
+      } else if (btn.getAttribute('data-qq-provider')) {
+        btn.removeAttribute('data-qq-provider');
+        btn.title = 'Ease RYM：网易云音乐';
+        btn.setAttribute('aria-label', btn.title);
+        btn.__badgePath = null;
+        if (badge) refreshEntryBadge(btn, true, false);
+      }
+    }
   }
 
   const PANEL_CSS = `
     :host { all: initial; }
     * { box-sizing: border-box; }
     .panel {
+      --ease-accent: #C20C0C; --ease-accent-hover: #a80a0a; --ease-accent-rgb: 194,12,12;
+      --ease-accent-border: #edc6c6; --ease-accent-soft: #fff7f7; --ease-selection-border: #d65b5b;
       width: 372px; max-height: 74vh; display: flex; flex-direction: column;
       background: #fff; color: #1b1b1f; border-radius: 14px;
       border: 1px solid #e6e6ea; box-shadow: 0 12px 40px rgba(0,0,0,.18);
@@ -571,14 +615,14 @@
       padding: 7px 10px; font-size: 12.5px; outline: none; background: #fff; color: #1b1b1f;
       font-family: inherit;
     }
-    .searchbar input:focus { border-color: #C20C0C; box-shadow: 0 0 0 3px rgba(194,12,12,.08); }
+    .searchbar input:focus { border-color: var(--ease-accent); box-shadow: 0 0 0 3px rgba(var(--ease-accent-rgb),.08); }
     .searchbar button {
       border: 1px solid #dcdce2; background: #fff; border-radius: 8px; padding: 0 12px;
       cursor: pointer; font-size: 12.5px; color: #333;
     }
     .searchbar button:hover { border-color: #bbb; }
-    .searchbar button.primary { background: #C20C0C; border-color: #C20C0C; color: #fff; }
-    .searchbar button.primary:hover { background: #a80a0a; }
+    .searchbar button.primary { background: var(--ease-accent); border-color: var(--ease-accent); color: #fff; }
+    .searchbar button.primary:hover { background: var(--ease-accent-hover); }
 
     .tabs { display: flex; gap: 4px; padding: 0 14px 8px; }
     .tab {
@@ -601,7 +645,7 @@
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     .sub { color: #8a8a94; font-size: 11.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .stats-retry { border: 0; padding: 0 0 0 6px; background: none; color: #C20C0C; font: inherit; cursor: pointer; }
+    .stats-retry { border: 0; padding: 0 0 0 6px; background: none; color: var(--ease-accent); font: inherit; cursor: pointer; }
     .actions { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
     .chip {
       border: 1px solid #e2e2e8; background: #fff; color: #333; border-radius: 999px;
@@ -609,8 +653,8 @@
       align-items: center; gap: 4px; line-height: 1.5;
     }
     .chip:hover { border-color: #c9c9d1; background: #fafafa; }
-    .chip.play { background: #C20C0C; border-color: #C20C0C; color: #fff; }
-    .chip.play:hover { background: #a80a0a; }
+    .chip.play { background: var(--ease-accent); border-color: var(--ease-accent); color: #fff; }
+    .chip.play:hover { background: var(--ease-accent-hover); }
     .chip.done { color: #18a058; border-color: #cfe9db; background: #f4fbf7; }
     .chip[disabled] { opacity: .5; cursor: default; }
 
@@ -625,7 +669,7 @@
     .track.unavailable { opacity: .45; cursor: not-allowed; }
 
     .chip.comments-toggle { padding-left: 8px; padding-right: 8px; }
-    .chip.comments-toggle[aria-expanded="true"] { color: #C20C0C; border-color: #edc6c6; background: #fff7f7; }
+    .chip.comments-toggle[aria-expanded="true"] { color: var(--ease-accent); border-color: var(--ease-accent-border); background: var(--ease-accent-soft); }
     .comments { margin: 2px 12px 12px; border-top: 1px solid #ededf0; padding-top: 10px; }
     .comments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .comments-title { font-size: 12px; font-weight: 600; }
@@ -644,11 +688,61 @@
     .playlist-target { margin-bottom: 6px; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
     .playlist-help { font-size: 11.5px; color: #8a8a94; line-height: 1.6; margin-bottom: 10px; }
     .playlist-option { display: flex; gap: 9px; align-items: center; padding: 10px 7px; border: 1px solid #ececf0; border-radius: 8px; margin: 6px 0; cursor: pointer; }
-    .playlist-option:has(input:checked) { border-color: #d65b5b; background: #fff7f7; }
-    .playlist-option input { accent-color: #C20C0C; flex: none; }
+    .playlist-option:has(input:checked) { border-color: var(--ease-selection-border); background: var(--ease-accent-soft); }
+    .playlist-option input { accent-color: var(--ease-accent); flex: none; }
     .playlist-option .playlist-name { overflow-wrap: anywhere; line-height: 1.5; }
     .playlist-confirm { margin-top: 12px; width: 100%; justify-content: center; border-radius: 8px; padding: 7px 10px; }
     .playlist-result { margin-top: 10px; color: #16854d; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+    .rating-playlists select { font: inherit; color: inherit; background: #fff; border: 1px solid #dcdce2; border-radius: 6px; padding: 5px 8px; margin: 8px 0; }
+    .rating-playlists > .chip { margin-bottom: 10px; }
+    .rating-playlists > label.playlist-help { display: block; margin-top: 8px; }
+    .rating-playlists input[type=checkbox] { accent-color: var(--ease-accent); }
+    .rating-playlists .rating-field { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin: 9px 0 5px; }
+    .rating-playlists .rating-field-label { font-size: 12px; color: #333; }
+    .rating-playlists .rating-stars { display: inline-flex; align-items: center; gap: 4px; }
+    .rating-playlists .rating-star {
+      position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; flex: none; font-size: 26px; line-height: 1;
+      font-family: 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', serif;
+      transition: transform .16s ease;
+    }
+    .rating-playlists .rating-star:hover { transform: translateY(-1px) scale(1.06); }
+    .rating-playlists .rating-glyph {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      pointer-events: none; font-size: 26px; line-height: 1;
+    }
+    .rating-playlists .rating-glyph.base { color: #fff; -webkit-text-stroke: 1.15px #1b1b1f; }
+    .rating-playlists .rating-glyph.fill { color: #fff; transition: color .18s ease; }
+    .rating-playlists .rating-glyph.fill.on { color: #1b1b1f; transition-delay: calc(var(--i, 0) * 26ms); }
+    .rating-playlists .rating-glyph.fill.l { clip-path: inset(0 50% 0 0); }
+    .rating-playlists .rating-glyph.fill.r { clip-path: inset(0 0 0 50%); }
+    .rating-playlists .rating-glyph.edge { color: transparent; -webkit-text-stroke: 1.15px #1b1b1f; }
+    .rating-playlists .rating-half {
+      position: absolute; top: 0; bottom: 0; width: 50%; height: auto; min-width: 0; min-height: 0;
+      margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+      cursor: pointer; z-index: 1;
+    }
+    .rating-playlists .rating-half.l { left: 0; }
+    .rating-playlists .rating-half.r { right: 0; }
+    .rating-playlists .rating-half:hover { background: transparent; }
+    .rating-playlists .rating-half:disabled { cursor: default; }
+    .rating-playlists .rating-half:focus-visible { outline: 2px solid var(--ease-accent); outline-offset: 1px; border-radius: 3px; }
+    .rating-playlists .rating-value { font-size: 11.5px; color: #55555e; min-width: 46px; }
+    .rating-sync { display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 10px; }
+    .rating-sync .sync-list {
+      display: flex; flex-direction: column; gap: 3px; max-height: 42vh; overflow-y: auto;
+      border: 1px solid #ececf0; border-radius: 8px; padding: 5px 8px;
+    }
+    .rating-sync .sync-row { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; }
+    .rating-sync .sync-row input { margin: 0; accent-color: var(--ease-accent); }
+    .rating-sync .sync-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rating-sync .sync-score { flex: none; color: var(--ease-accent); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .rating-sync .sync-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 2px; }
+    .rating-sync .sync-ok { color: #16854d; font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
+    .rating-sync .sync-bad { color: #b42318; font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
+    .rating-bindings { margin: 8px 0 14px; font-size: 12px; line-height: 1.7; }
+    .rating-bindings summary { cursor: pointer; color: var(--ease-accent); }
+    .rating-bindings select { display: block; max-width: 100%; width: 100%; box-sizing: border-box; }
     .list-import { padding: 10px 6px; }
     .list-migration { padding: 12px; margin: 8px 0 18px; border: 1px solid #e5e5eb; border-radius: 10px; background: #fafafd; }
     .list-migration > a { display: block; margin: 8px 0; line-height: 1.6; overflow-wrap: anywhere; }
@@ -659,10 +753,10 @@
     .list-field { display: block; font-size: 12px; margin: 8px 0; line-height: 1.7; }
     .list-input { display: block; width: 100%; min-width: 0; margin: 5px 0; border: 1px solid #dcdce2; border-radius: 6px; padding: 6px 7px; font: inherit; font-size: 12px; background: #fff; color: #333; }
     .list-input:disabled { background: #f7f7f9; }
-    .list-import a { color: #C20C0C; font-size: 12px; }
+    .list-import a { color: var(--ease-accent); font-size: 12px; }
 
     .empty, .status { padding: 16px 14px; color: #8a8a94; font-size: 12px; line-height: 1.7; }
-    .status.error { color: #C20C0C; }
+    .status.error { color: var(--ease-accent); }
 
     .rating-strip {
       height: 3px; flex: none;
@@ -678,7 +772,7 @@
       display: flex; justify-content: space-between; gap: 8px; background: #fcfcfd;
     }
     .foot a { color: #8a8a94; text-decoration: none; }
-    .foot a:hover { color: #C20C0C; }
+    .foot a:hover { color: var(--ease-accent); }
     .toast {
       position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%);
       background: rgba(27,27,31,.92); color: #fff; font-size: 12px; padding: 7px 12px;
@@ -708,13 +802,13 @@
     .panel.mobile .foot { flex-wrap: wrap; gap: 4px 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
     .panel.mobile .foot > span { flex-basis: 100%; }
     .panel.mobile .foot a, .panel.mobile .foot button { min-height: 44px; display: inline-flex; align-items: center; }
-    .account-link { border: 0; background: transparent; color: #C20C0C; cursor: pointer; font: inherit; padding: 4px 0; }
+    .account-link { border: 0; background: transparent; color: var(--ease-accent); cursor: pointer; font: inherit; padding: 4px 0; }
     .panel.mobile .track { min-height: 44px; }
     .panel.mobile.compact { overflow-y: auto; overscroll-behavior: contain; }
     .panel.mobile.compact .body { flex: 0 0 auto; overflow: visible; }
     .panel.mobile .toast { max-width: calc(100% - 24px); white-space: normal; line-height: 1.6; }
     button, a { touch-action: manipulation; }
-    button:focus-visible, a:focus-visible { outline: 2px solid #C20C0C; outline-offset: 2px; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--ease-accent); outline-offset: 2px; }
   `;
 
   function el(tag, props, children) {
@@ -751,6 +845,8 @@
     commentCounts: {},
     comments: {},
     playlistPicker: null,
+    ratingPicker: null,
+    syncView: null,
     listImport: null,
     tracks: {},
     albumStats: {},
@@ -789,6 +885,11 @@
   }
 
   function positionPanel(anchor) {
+    positionPanelElement(panelEl, anchor, backdropEl);
+  }
+
+  // QQ 与网易云使用相同的锚点位置、手机贴底和可视窗口适配。
+  function positionPanelElement(panelEl, anchor, backdropEl) {
     if (!panelEl) return;
     const mobile = mobileLayout();
     panelEl.className = 'panel' + (mobile ? ' mobile' : '');
@@ -831,6 +932,8 @@
     ui.listImport?.destroy();
     ui.listImport = null;
     ui.playlistPicker = null;
+    ui.ratingPicker = null;
+    ui.syncView = null;
     if (panelEl && panelEl.isConnected) {
       if (typeof panelEl.__cleanup === 'function') panelEl.__cleanup();
       panelEl.remove();
@@ -842,10 +945,22 @@
   }
 
   async function openPanel(anchor) {
+    const selectedSettings = await getSettings();
+    settingsCache = selectedSettings;
+    if (selectedSettings.musicProvider === 'qq' && globalThis.QQPanel && anchor.__ctx?.type!=='rating-print') {
+      const ctx = anchor.__ctx || pageAlbumInfo();
+      const rating = ctx.type === 'album' ? parseRating() : null;
+      globalThis.QQPanel.open(ctx, {
+        anchor, styles: PANEL_CSS + MOBILE_PANEL_CSS,
+        position: (panel, backdrop) => positionPanelElement(panel, anchor, backdrop),
+        rating, ratingNote: rating?.score <= LOW_MAX ? pickQuip(ctx.title) : '',
+      });
+      return;
+    }
     ensureHost();
     primeSettings();
     const ctx = anchor.__ctx || pageAlbumInfo();
-    ui.mode = ['artist', 'song', 'list'].includes(ctx.type) ? ctx.type : 'album';
+    ui.mode = ['artist', 'song', 'list','rating-print'].includes(ctx.type) ? ctx.type : 'album';
     ui.ctx = ctx;
     ui.rating = ui.mode === 'album' ? parseRating() : null;
     ui.expanded = null;
@@ -881,30 +996,18 @@
     };
 
     const openedPanel = panelEl;
+    if(ctx.type==='rating-print'){ui.loading=false;openSyncView();return;}
     if (ui.mode === 'list') {
-      const controller = new AbortController();
-      const fetchPage = async url => {
-          const pageController = new AbortController();
-          const abort = () => pageController.abort();
-          controller.signal.addEventListener('abort', abort, { once: true });
-          const timer = setTimeout(abort, 12000);
-          try {
-            const response = await fetch(url, { credentials: 'include', redirect: 'error', signal: pageController.signal });
-            if (!response.ok) throw Object.assign(new Error('读取 RYM 页面失败（HTTP ' + response.status + '），请在浏览器打开原页面检查后重试'), { status: response.status });
-            return new DOMParser().parseFromString(await response.text(), 'text/html');
-          } finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort); }
-      };
-      const albumLookup = globalThis.NERYMFirstTrack?.create({ base: location.href, fetchPage,
-        storage: chrome.storage.local, active: () => panelEl === openedPanel && !controller.signal.aborted,
-        external: entry => bridge('/metadata/album-first?title=' + encodeURIComponent(entry.title) + '&artist=' + encodeURIComponent(entry.artist), { timeout: 25000 }) });
+      const albumLookup = createAlbumLookup(() => panelEl === openedPanel);
+      const fetchPage = albumLookup.fetchPage;
       const view = NEListImportUI.create({ el, bridge, render: renderPanel, login: () => ui.login,
         storage: chrome.storage.local, scope: async () => (await getSettings()).mode || 'pure',
         doc: document, url: location.href, model: NEListImport, active: () => panelEl === openedPanel, fetchPage,
-        lookupAlbum: albumLookup ? entry => albumLookup.resolve(entry) : undefined,
+        lookupAlbum: entry => albumLookup.resolve(entry),
       });
       ui.listImport = view;
       const cleanup = panelEl.__cleanup;
-      panelEl.__cleanup = () => { cleanup(); controller.abort(); };
+      panelEl.__cleanup = () => { cleanup(); albumLookup.dispose(); };
       renderPanel(); await refreshLogin();
       if (panelEl === openedPanel) await view.restore();
       return;
@@ -925,8 +1028,17 @@
       el('span', { class: 'who', text: who }),
       el('span', { class: 'grow' }),
       el('button', {
+        class: 'iconbtn', title: '同步我的评分', 'aria-label': '同步我的评分', text: '⇄',
+        onclick: openSyncView,
+      }),
+      el('button', {
         class: 'iconbtn', title: '刷新', text: '↻',
-        onclick: async () => { await refreshLogin(); if (ui.mode === 'list') await ui.listImport?.restore(); else await doSearch(); },
+        onclick: async () => {
+          if(ui.mode==='rating-print'){
+            try{const state=await ratingLibrary.get();await ratingLibrary.readPrint(state.filter);}catch(e){toast(e.message);}return;
+          }
+          await refreshLogin(); if (ui.mode === 'list') await ui.listImport?.restore(); else await doSearch();
+        },
       }),
       el('button', { class: 'iconbtn', title: '关闭', text: '✕', onclick: closePanel }),
     ]);
@@ -956,6 +1068,17 @@
     }
 
     panelEl.appendChild(renderHeader());
+
+    if (ui.syncView) {
+      const syncBody = el('div', { class: 'body' });
+      syncBody.appendChild(ui.syncView.element);
+      panelEl.appendChild(syncBody);
+      panelEl.appendChild(el('div', { class: 'foot' }, [
+        el('span', { text: '按你的评分分组生成首曲文本；复用 list 读取流程，可暂停' }),
+      ]));
+      syncBody.scrollTop = scrollTop;
+      return;
+    }
 
     const input = el('input', {
       type: 'text',
@@ -994,7 +1117,9 @@
     const body = el('div', { class: 'body' });
     panelEl.appendChild(body);
 
-    if (ui.playlistPicker) {
+    if (ui.ratingPicker) {
+      body.appendChild(ui.ratingPicker.element);
+    } else if (ui.playlistPicker) {
       body.appendChild(renderPlaylistPicker(ui.playlistPicker));
     } else if (ui.loading) {
       body.appendChild(el('div', { class: 'status', text: '搜索中…' }));
@@ -1090,6 +1215,7 @@
       onclick: () => toggleComments(album),
     }));
     actions.appendChild(el('button', { class: 'chip', text: '＋ 加入歌单', onclick: () => openPlaylistPicker('album', album) }));
+    actions.appendChild(el('button', { class: 'chip', text: '★ 评分歌单', onclick: () => openRatingPlaylists(album) }));
 
     meta.appendChild(actions);
     row.appendChild(meta);
@@ -1296,6 +1422,84 @@
     return row;
   }
 
+  function openRatingPlaylists(album) {
+    if (playlistWriteBusy) { toast('歌单操作进行中，请稍候'); return; }
+    if (!ui.login.loggedIn) { toast('请先在「账号 / 设置」连接网易云账号'); return; }
+    ui.playlistPicker = null;
+    const view = NERatingPlaylists.createView({platform:'netease', album, call:bridge,
+      back:() => { ui.ratingPicker = null; renderPanel(); },
+      active:() => ui.ratingPicker === view,
+      withWrite:async action => {
+        if (playlistWriteBusy) throw Error('歌单操作进行中，请稍候');
+        playlistWriteBusy = true;
+        try { await action(); } finally { playlistWriteBusy = false; }
+      }});
+    ui.ratingPicker = view; renderPanel(); view.load();
+  }
+
+  // 从当前 RYM 页面发起的同源抓取（带登录态）；任意 RYM 标签页都行，不需要另开新页。
+  let ratingLibrary = null;
+  async function fetchRymPage(url, {signal} = {}) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, {once:true});
+    if (signal?.aborted) controller.abort();
+    const timer = setTimeout(cancel, 15000);
+    try {
+      const response = await fetch(url, {credentials: 'include', redirect: 'error', signal: controller.signal});
+      if (!response.ok) {
+        const retry = response.headers.get('Retry-After');
+        const retryAfterMs = /^\d+$/.test(retry || '') ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now()) || 0;
+        throw Object.assign(Error('读取 RYM 页面失败（HTTP ' + response.status + '），已暂停自动读取'), {retryAfterMs,status:response.status});
+      }
+      return new DOMParser().parseFromString(await response.text(), 'text/html');
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
+  }
+
+  // list 与评分迁移共用原 list 的请求、缓存和外部曲库备用流程。
+  function createAlbumLookup(isActive) {
+    const controller = new AbortController();
+    const fetchPage = async url => {
+        if(controller.signal.aborted)throw Error('面板已关闭');
+        const pageController = new AbortController();
+        const abort = () => pageController.abort();
+        controller.signal.addEventListener('abort', abort, { once: true });
+        const timer = setTimeout(abort, 12000);
+        try {
+        const response = await fetch(url, { credentials: 'include', redirect: 'error', signal: pageController.signal });
+        if (!response.ok) throw Object.assign(new Error('读取 RYM 页面失败（HTTP ' + response.status + '），请在浏览器打开原页面检查后重试'), { status: response.status });
+        return new DOMParser().parseFromString(await response.text(), 'text/html');
+        } finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort); }
+    };
+    const resolve=entry=>{if(!isActive()||controller.signal.aborted)throw Error('面板已关闭');return bridge('/metadata/album-representative?title='+encodeURIComponent(entry.title)+'&artist='+encodeURIComponent(entry.artist),{timeout:75000});};
+    return {fetchPage,resolve,cachedMany:entries=>NEAlbumSongsUI.cachedMany(chrome.storage.local,entries),dispose:()=>controller.abort()};
+  }
+
+  function openSyncView() {
+    if (ui.syncView) {if(ui.mode==='rating-print'){closePanel();return;}ui.syncView.dispose?.(); ui.syncView = null; renderPanel(); return; }
+    const lookup = createAlbumLookup(()=>ui.syncView===view&&Boolean(panelEl?.isConnected));
+    const view = NERatingText.createView({
+      platform: 'netease',
+      call: bridge,
+      lookupAlbum:entry=>lookup.resolve(entry),
+      cachedAlbums:entries=>lookup.cachedMany(entries),
+      back: () => {if(ui.mode==='rating-print'){closePanel();return;} ui.syncView?.dispose?.(); ui.syncView = null; renderPanel(); },
+      active: () => ui.syncView === view && Boolean(panelEl && panelEl.isConnected),
+      withWrite: async action => {
+        if (playlistWriteBusy) throw Error('歌单操作进行中，请稍候');
+        playlistWriteBusy = true;
+        try { await action(); } finally { playlistWriteBusy = false; }
+      },
+      library: ratingLibrary,
+    });
+    const dispose = view.dispose;
+    view.dispose = () => { lookup.dispose(); dispose(); };
+    ui.syncView = view;
+    renderPanel();
+    view.render();
+    view.load();
+  }
+
   async function openPlaylistPicker(type, item) {
     if (playlistWriteBusy) { toast('正在加入歌单，请等待本次操作完成'); return; }
     if (!ui.login.loggedIn) { toast(android() ? '请先在「账号 / 设置」连接账号，再加入歌单' : '先在扩展图标里登录，再加入歌单'); return; }
@@ -1422,6 +1626,8 @@
     const epoch = ++searchEpoch;
     const mode = ui.mode, tab = ui.tab;
     ui.playlistPicker = null;
+    ui.ratingPicker = null;
+    ui.syncView = null;
     ui.loading = true;
     ui.searchError = '';
     ui.expanded = null;
@@ -1714,6 +1920,12 @@
   }
 
   // ----------------------------------------------------------- 启动
+  function rememberOpenRelease(){
+    if(!globalThis.NERYMFirstTrack?.remember||!/^\/release\//.test(location.pathname)||rememberOpenRelease.last===location.pathname)return;
+    const info=pageAlbumInfo();
+    NERYMFirstTrack.remember(document,{...info,url:location.href},location.href,chrome.storage.local)
+      .then(()=>{rememberOpenRelease.last=location.pathname;}).catch(()=>{});
+  }
   // RYM 的媒体链接是异步渲染的，重渲染会把按钮冲掉——盯着 DOM 补回来
   function watchRerender() {
     let timer = null;
@@ -1722,7 +1934,7 @@
       timer = setTimeout(() => {
         // 移动入口本身也会产生 DOM 变更，暂时断开以免自触发循环。
         observer.disconnect();
-        try { injectAll(); } finally {
+        try { injectAll(); rememberOpenRelease(); } finally {
           observer.observe(document.body, { childList: true, subtree: true });
         }
       }, 400);
@@ -1731,6 +1943,13 @@
   }
 
   function boot() {
+    rememberOpenRelease();
+    ratingLibrary = NERatingLibrary.create({fetchPage:fetchRymPage,printMode:true});
+    ratingLibrary.start();
+    window.addEventListener('pagehide', () => { ratingLibrary.stop(); ui.syncView?.dispose?.(); });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) { ratingLibrary = NERatingLibrary.create({fetchPage:fetchRymPage,printMode:true}); ratingLibrary.start(); }
+    });
     primeSettings();
     injectAll();
     watchRerender();
