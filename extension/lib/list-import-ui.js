@@ -37,7 +37,7 @@
       }
       return { entries, pages: seen.size };
     }
-    let conversion = null,songs;
+    let conversion = null;
     async function convertEntries(indices) {
       const output = state.migration;
       const { entries, converted } = conversion;
@@ -49,21 +49,18 @@
       async function convert(index) {
         const entry = entries[index];
         if (!entry.title?.trim() || !entry.artist?.trim()) return;
-        if(songs?.skipped().some(e=>NEAlbumSongsUI.entryKey(e)===NEAlbumSongsUI.entryKey(entry))){entry.migrationReason='Deezer 未匹配，按你的选择跳过';return;}
-        output.message = '正在读取专辑代表曲（' + Math.min(output.resolving + 1, output.albumTotal) + '/' + output.albumTotal + '）：' + entry.title; update();
+        output.message = '正在读取 RYM 专辑首曲（' + Math.min(output.resolving + 1, output.albumTotal) + '/' + output.albumTotal + '）：' + entry.title; update();
         const query = JSON.stringify([entry.url || '', entry.title, entry.artist]);
         if (!cache.has(query)) cache.set(query, (async () => {
-          const representative=songs?.mode()==='representative';
-          const found = representative?(await songs.cachedMany([entry]))[0]:lookupAlbum ? await lookupAlbum(entry)
-            : await bridge('/metadata/album-representative?title=' + encodeURIComponent(entry.title) + '&artist=' + encodeURIComponent(entry.artist), { timeout: 75000 });
-          if(representative&&!found)throw Error('尚无已核对代表曲，请先用 Deezer 查询并核对保存，或切换代表曲方式');
+          if (!lookupAlbum) throw Error('RYM 专辑首曲读取器未就绪，请重新加载扩展并刷新页面');
+          const found = await lookupAlbum(entry);
           if (!alive()) return null;
           if (!found?.ok) throw Object.assign(new Error(found?.message || '未返回有效结果'),{batchPaused:found?.batchPaused,url:found?.url});
           if (found.found === true && found.title?.trim() && found.artist?.trim()) {
             return { type: 'song', title: found.title, artist: found.artist, album: found.album || entry.title, provider: found.provider, metadataUrl: found.url, evidence: found.evidence };
           }
-          if (found.found === false) return { migrationReason: found.reason || '外部曲库未找到可用代表曲' };
-          throw new Error('代表曲响应无效');
+          if (found.found === false) return { migrationReason: found.reason || 'RYM 未找到可用首曲' };
+          throw new Error('首曲响应无效');
         })());
         const resolved = await cache.get(query);
         if (!alive() || !resolved) return;
@@ -78,7 +75,7 @@
           catch (err) {
             if(err.batchPaused){halted=true;output.blocked ||= {url:err.url||entries[index].url,message:err.message};continue;}
             if (alive()) output.failures.push({ index, position: entries[index].position, title: entries[index].title,
-              artist: entries[index].artist, message: err.message || '代表曲查询失败' });
+              artist: entries[index].artist, message: err.message || '首曲查询失败' });
           } finally { if (alive()) { if(entries[index].type!=='album'||output.failures.some(f=>f.index===index)||entries[index].migrationReason||!entries[index].title?.trim()||!entries[index].artist?.trim())output.resolving++; update(); } }
         }
       }
@@ -89,9 +86,9 @@
       output.converted = converted.filter(Boolean);
       if(output.blocked)throw Error('RYM 读取暂停，后续专辑尚未读取；成功结果已保留。'+output.blocked.message);
       if (output.failures.length) throw new Error('已处理全部 ' + output.albumTotal + ' 张专辑，其中 ' + output.failures.length
-        + ' 张代表曲查询失败，已保留 ' + output.converted.length + ' 张成功结果。请查看失败明细并单独重试；清单完整前不会导出或提交。首个失败：'
+        + ' 张首曲查询失败，已保留 ' + output.converted.length + ' 张成功结果。请查看失败明细并单独重试；清单完整前不会导出或提交。首个失败：'
         + output.failures[0].title + '：' + output.failures[0].message
-        + '。确认某一项无法取得代表曲（例如原专辑页本身没有曲目表）时，可排除该项后继续，排除项会写进「未包含」清单。');
+        + '。确认某一项无法取得首曲（例如原专辑页本身没有曲目表）时，可排除该项后继续，排除项会写进「未包含」清单。');
       publish();
     }
     // 只有全部失败都已处理才发布清单；排除项按原规则进「未包含」明细，不改动其余条目。
@@ -103,17 +100,17 @@
       output.name ||= state.name;
       return true;
     }
-    // 用户显式排除一个无法取得代表曲的条目；不静默丢弃，理由写进未包含清单。
+    // 用户显式排除一个无法取得首曲的条目；不静默丢弃，理由写进未包含清单。
     function excludeFailure(index) {
       const output = state.migration;
       if (busyNow() || !conversion) return;
       const item = output.failures.find(entry => entry.index === index);
       if (!item) return;
       conversion.entries[index] = { ...conversion.entries[index],
-        migrationReason: '代表曲查询失败，已按你的选择排除：' + item.message };
+        migrationReason: '首曲查询失败，已按你的选择排除：' + item.message };
       output.failures = output.failures.filter(entry => entry.index !== index);
       output.failures.sort((a, b) => a.index - b.index);
-      output.error = output.failures.length ? '仍有 ' + output.failures.length + ' 项代表曲失败，可排除或重试' : '';
+      output.error = output.failures.length ? '仍有 ' + output.failures.length + ' 项首曲失败，可排除或重试' : '';
       publish(); update();
     }
     // 一次性跳过全部失败项：想先拿一份清单去迁移时，不必逐项点排除。
@@ -122,7 +119,7 @@
       if (busyNow() || !conversion || !output.failures.length) return;
       for (const item of output.failures) {
         conversion.entries[item.index] = { ...conversion.entries[item.index],
-          migrationReason: '代表曲查询失败，已按你的选择排除：' + item.message };
+          migrationReason: '首曲查询失败，已按你的选择排除：' + item.message };
       }
       output.failures = [];
       output.error = '';
@@ -135,7 +132,7 @@
       Object.assign(output, { reading: true, ready: false, text: '', count: 0, error: '', message: '', accepted: false,
         resolving: output.albumTotal - indices.length }); update();
       try { await convertEntries(indices); }
-      catch (err) { output.message = ''; output.error = err.message || '代表曲查询失败'; }
+      catch (err) { output.message = ''; output.error = err.message || '首曲查询失败'; }
       finally { output.reading = false; update(); }
     }
     async function generateMigration() {
@@ -241,32 +238,27 @@
       const output = state.migration;
       const migration = el('section', { class: 'list-migration', 'aria-label': '官方文字迁移' });
       migration.appendChild(el('div', { class: 'playlist-target', text: '官方文字迁移 · 推荐' }));
-      if(globalThis.NEAlbumSongsUI&&!busy){
-        songs ||= NEAlbumSongsUI.create({storage,active:alive,onModeChange:()=>{conversion=null;Object.assign(output,{ready:false,text:'',converted:[],failures:[],excluded:[],error:'',blocked:null});update();},check:async()=>{if(!alive()||busyNow())throw Error('请在当前 list 读取结束后操作');},
-          getEntries:async()=>{const entries=conversion?.entries||(await readList(()=>{})).entries;return entries.filter(e=>e.type==='album');}});
-        migration.appendChild(songs.element);
-      }
-      migration.appendChild(el('p', { class: 'playlist-help', text: '读取完整 list，单曲保留原信息；专辑只使用已核对的 Deezer 代表曲，按原顺序生成「歌名 - 歌手」并保留重复项。请先查询、核对并保存；未匹配项跳过，可用按钮选择查看。结果本机缓存 30 天。' }));
+      migration.appendChild(el('p', { class: 'playlist-help', text: '读取完整 list，单曲保留原信息；专辑沿用原方式，从 RYM 专辑页读取第一首（包括前奏），按原顺序生成「歌名 - 歌手」并保留重复项，首曲本机缓存 30 天。读取失败可重试或明确排除；站点验证或限流时暂停读取。核对后可复制、下载或确认迁移。' }));
       migration.appendChild(el('p', { class: 'playlist-help', text: '单张查询失败会继续处理其余条目，保留成功结果，结束后可只重试失败项。存在查询失败时不能导出或提交；完成后可复制、下载，或连接网易云账号批量迁移。' }));
       migration.appendChild(el('button', { class: 'chip play playlist-confirm', disabled: busy || output.copying ? '' : undefined,
         text: output.reading ? '正在读取 list…' : output.ready ? '重新生成迁移文本' : '生成迁移文本', onclick: generateMigration }));
       if (output.reading || output.ready || output.error) migration.appendChild(el('p', { class: 'playlist-help', role: 'status',
         text: '已读取 ' + output.pages + ' 页 · ' + output.total + ' 个条目' + (output.albumTotal ? ' · 专辑已处理 ' + output.resolving + '/' + output.albumTotal : '') + (output.elapsed ? ' · 用时 ' + output.elapsed + ' 秒' : '') + (output.ready ? ' · 可导出歌曲 ' + output.count + ' 首' : '') }));
       if(output.blocked){
-        migration.appendChild(el('p',{class:'status',text:'整批暂停，后续专辑尚未读取；不是这些专辑都没有代表曲。'}));
+        migration.appendChild(el('p',{class:'status',text:'整批暂停，后续专辑尚未读取；不是这些专辑都没有首曲。'}));
         migration.appendChild(el('a',{href:output.blocked.url,target:'_blank',rel:'noopener noreferrer',text:'打开 RYM 原专辑页 ↗'}));
         migration.appendChild(el('button',{class:'chip',disabled:busy?'':undefined,text:'继续读取未完成项',onclick:retryFailed}));
       }
       if (output.failures.length) {
         const failures = el('details', { class: 'migration-excluded', open: '' });
-        failures.appendChild(el('summary', { text: '代表曲查询失败 ' + output.failures.length + ' 项 · 成功结果已保留' }));
+        failures.appendChild(el('summary', { text: '首曲查询失败 ' + output.failures.length + ' 项 · 成功结果已保留' }));
         for (const item of output.failures) {
           failures.appendChild(el('p', { class: 'playlist-help',
             text: item.position + '. ' + item.title + ' — ' + item.artist + '：' + item.message }));
           failures.appendChild(el('button', { class: 'chip', disabled: busy ? '' : undefined,
             text: '排除第 ' + item.position + ' 项', onclick: () => excludeFailure(item.index) }));
         }
-        failures.appendChild(el('p', { class: 'playlist-help', text: '排除只影响本次清单：该项会写进「未包含」并需要你在提交前确认；不会把专辑名或别的歌曲当成代表曲。' }));
+        failures.appendChild(el('p', { class: 'playlist-help', text: '排除只影响本次清单：该项会写进「未包含」并需要你在提交前确认；不会把专辑名或别的歌曲当成首曲。' }));
         migration.appendChild(failures);
         migration.appendChild(el('button', { class: 'chip', disabled: busy ? '' : undefined,
           text: '重试失败的 ' + output.failures.length + ' 项', onclick: retryFailed }));
@@ -286,19 +278,17 @@
         } else migration.appendChild(el('p', { class: 'playlist-help', text: '没有可导出的歌曲，请查看未包含条目的原因。' }));
         if (output.converted.length) {
           const converted = el('details', { class: 'migration-excluded' });
-          converted.appendChild(el('summary', { text: '已将 ' + output.converted.length + ' 张专辑转换为代表曲 · 点击核对' }));
+          converted.appendChild(el('summary', { text: '已将 ' + output.converted.length + ' 张专辑转换为首曲 · 点击核对' }));
           for (const item of output.converted) {
             converted.appendChild(el('p', { class: 'playlist-help',
               text: item.position + '. ' + item.title + ' — ' + item.artist + ' → ' + item.song + ' — ' + item.songArtist + '（' + item.provider + ' 专辑：' + item.album + '）' }));
-            if(item.provider==='Deezer'&&/^https:\/\/www\.deezer\.com\/album\/[1-9]\d*$/.test(item.metadataUrl||''))converted.appendChild(el('a',{href:item.metadataUrl,target:'_blank',rel:'noopener noreferrer',text:'Deezer 专辑 ↗'}));
+            if(item.provider==='RYM'&&/^https:\/\/(?:[a-z0-9-]+\.)*(?:rateyourmusic|sonemic)\.com\/release\//i.test(item.metadataUrl||''))converted.appendChild(el('a',{href:item.metadataUrl,target:'_blank',rel:'noopener noreferrer',text:'RYM 专辑 ↗'}));
             if(item.evidence)converted.appendChild(el('p',{class:'playlist-help',text:item.evidence}));
           }
           migration.appendChild(converted);
         }
         if (output.excluded.length) {
-          const known=new Set((songs?.skipped()||[]).map(e=>NEAlbumSongsUI.entryKey(e)));
-          if(known.size&&output.excluded.every(e=>known.has(NEAlbumSongsUI.entryKey(e))))migration.appendChild(el('p',{class:'playlist-help',text:'已跳过 '+output.excluded.length+' 项，可在上方未匹配按钮选择查看。'}));
-          else if(globalThis.NEAlbumSongsUI) migration.appendChild(NEAlbumSongsUI.createUnmatched(output.excluded.map(item=>({...item,url:conversion?.entries.find(e=>e.position===item.position)?.url})),{label:'查看未包含'}));
+          if(globalThis.NEAlbumSongsUI) migration.appendChild(NEAlbumSongsUI.createUnmatched(output.excluded.map(item=>({...item,url:conversion?.entries.find(e=>e.position===item.position)?.url})),{label:'查看未包含'}));
           else migration.appendChild(el('p',{class:'playlist-help',text:'未包含 '+output.excluded.length+' 项'}));
         }
       }
@@ -347,7 +337,7 @@
     return { state, render: view, restore,
       migrationEntries: () => state.migration.ready && conversion ? conversion.entries.filter(entry=>entry.type==='song'&&!entry.migrationReason).map(entry=>({...entry})) : [],
       generateMigration, retryFailed, excludeFailure, excludeAllFailures, copyMigration, downloadMigration, submitMigration, queryMigration, attachMigration,
-      destroy() { state.closed = true; songs?.dispose(); } };
+      destroy() { state.closed = true; } };
   }
   const api = { create };
   if (typeof module === 'object' && module.exports) module.exports = api;

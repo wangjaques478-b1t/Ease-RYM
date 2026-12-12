@@ -1,4 +1,4 @@
-"""Deezer-only backend -> review -> collapsed unmatched selector -> rating/list. Isolated; no real user writes."""
+"""Deezer rating review remains independent of RYM List conversion. Isolated; no real user writes."""
 from pathlib import Path
 import os,json
 from playwright.sync_api import sync_playwright,expect
@@ -58,20 +58,15 @@ with sync_playwright() as p:
  const el=(tag,props={},children=[])=>{const n=document.createElement(tag);for(const [k,v]of Object.entries(props)){if(k==='text')n.textContent=v;else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else if(v!==undefined)n.setAttribute(k,v);}for(const c of Array.isArray(children)?children:[children])n.append(c);return n;};
  window.listBox=document.createElement('div');document.body.append(listBox);
  window.list=NEListImportUI.create({el,bridge:()=>{throw Error('No alternate source allowed');},render:()=>listBox.replaceChildren(list.render()),login:()=>({loggedIn:false}),storage:chrome.storage.local,scope:async()=>'pure',doc:document,url:source,
- model:{...NEListImport,canonical:()=>source,pageNumber:()=>1,parse:()=>({entries:entries.map(e=>({...e})),next:null})},active:()=>true,fetchPage:()=>{throw Error('No RYM album request');},lookupAlbum:()=>{throw Error('No fallback allowed');}});
+ model:{...NEListImport,canonical:()=>source,pageNumber:()=>1,parse:()=>({entries:entries.map(e=>({...e})),next:null})},active:()=>true,fetchPage:()=>{throw Error('No RYM album request');},lookupAlbum:async entry=>({ok:true,found:true,title:entry.title+' RYM Intro',artist:'A',provider:'RYM'})});
  listBox.append(list.render());
  }''')
- page.get_by_role('button',name='用 Deezer 查询代表曲',exact=True).click()
- expect(page.get_by_role('button',name='查看未匹配（1）',exact=True)).to_be_visible()
+ assert page.get_by_role('button',name='用 Deezer 查询代表曲',exact=True).count()==0
  page.get_by_role('button',name='生成迁移文本',exact=True).click();page.wait_for_function('list.state.migration.ready')
- assert page.evaluate('list.state.migration.text')=='Chosen representative - A\nSingle - A'
- assert len(page.evaluate('requests'))==4
+ assert page.evaluate('list.state.migration.text')=='Album RYM Intro - A\nMissing one RYM Intro - A\nSingle - A'
+ assert len(page.evaluate('requests'))==3
  assert all('api.deezer.com/search/track?' in u for u in page.evaluate('requests'))
- page.evaluate("()=>{chrome.runtime.sendMessage=(msg,done)=>done({ok:false,message:'未知消息类型'});}")
- page.get_by_role('button',name='用 Deezer 查询代表曲',exact=True).click()
- expect(page.locator('body')).to_contain_text('扩展后台仍是旧版本，请重新加载原 Ease RYM')
- assert len(page.evaluate('requests'))==4
  assert page.locator('body').evaluate('(e)=>e.scrollWidth<=innerWidth')
  assert not errors,errors
- print(json.dumps({'fixture_only':True,'provider':'Deezer only','requests':4,'unmatched_collapsed':True,'select_and_open':True,'account_guard':True,'rating_order_and_scores':True,'list_cache_and_skip':True,'legacy_data_preserved':True,'errors':errors}))
+ print(json.dumps({'fixture_only':True,'provider':'Deezer ratings / RYM List','requests':3,'unmatched_collapsed':True,'select_and_open':True,'account_guard':True,'rating_order_and_scores':True,'list_ignores_deezer_cache':True,'legacy_data_preserved':True,'errors':errors}))
  browser.close()

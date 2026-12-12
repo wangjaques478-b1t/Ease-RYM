@@ -34,15 +34,15 @@
 **旧版逐首匹配记录**
 v0.2.37 起，list 面板不再提供逐首搜索、准备、创建或继续旧导入任务的入口，也不自动查询旧任务。此前已保存的任务、账号 ID、清理过的来源地址、歌单名、私密设置、曲目 ID 和进度仍留在本机，未被删除或上传。旧记录位于扩展本地存储或本地服务的 `server/.list-imports.json`；卸载扩展会清除纯插件记录，本地服务记录可通过删除该文件清除。
 
-**Deezer 代表曲查询（唯一资料来源）**
+**Deezer 代表曲查询（评分与独立查询）**
 用户主动启用可选站点权限后，扩展仅向 `https://api.deezer.com` 发送专辑名和艺人，使用普通单曲搜索并核对返回歌曲的艺人和所属专辑。无需登录、Key 或 OAuth；请求不带网易云 Cookie、RYM 页面地址、验证参数、网页 Referrer 或私人歌单。服务可接收到网络请求所需的连接信息。扩展最多 3 个请求在途，请求起点至少间隔 700 毫秒；限流、网络异常或接口异常会暂停，冷却状态保存在本机，不自动换服务重试。
 
 结果先在页面供用户核对，只有明确确认后才将歌曲、艺人、所属专辑、Deezer 来源链接及到期时间保存至本机 30 天。未匹配项默认收起，可选择一张查看原因及打开原 RYM 专辑页；尚未查询项和接口错误不会当作未匹配跳过。完整清单及查询进度在当前面板/后台会话中处理，不发送给开发者，不自动提交歌单。
 
-旧 Spotify、Tavily、iTunes、模型导回和 RYM 首曲查询入口已退出当前流程，不再向这些服务查询专辑歌曲。原有本机缓存、绑定、任务与令牌记录保留，不在升级中清除。新的 Deezer 缓存独立保存，不覆写旧首曲或代表曲缓存。
+旧 Spotify、Tavily、iTunes、模型导回入口已退出当前流程，不再向这些服务查询专辑歌曲。v0.2.97 恢复 List 的 RYM 同源专辑首曲读取：仅在主动生成 List 迁移文本时请求对应专辑页，解析曲目表第一首（含前奏），本机缓存 30 天并复用原首曲缓存；不读取 Deezer 代表曲缓存，也不发送 Deezer 查询。最多 3 个请求在途，起点至少间隔 350 毫秒，站点验证或限流时保存冷却并暂停。原有本机缓存、绑定、任务与令牌记录保留，不在升级中清除。新的 Deezer 缓存独立保存，不覆写旧首曲或代表曲缓存。
 
 **官方文字迁移清单**
-扩展仍从 RYM 打印清单或 list 同源分页读取专辑、艺人及评分。只使用用户核对的 Deezer 代表曲和 list 原单曲，按原顺序/评分生成文字清单；生成时不搜索网易云。只有主动复制、下载或明确确认迁移时，才分别写入剪贴板、本机 TXT 或网易云。分页读取失败时不发布不完整列表。
+扩展仍从 RYM 打印清单或 list 同源分页读取专辑、艺人及评分。评分使用用户核对的 Deezer 代表曲；List 使用 RYM 专辑首曲和原单曲，按原顺序/评分生成文字清单；生成时不搜索网易云。只有主动复制、下载或明确确认迁移时，才分别写入剪贴板、本机 TXT 或网易云。分页读取失败时不发布不完整列表。
 
 **直接批量迁移任务**
 生成清单后，只有核对歌单名、确认省略条目与默认可见性并点击「确认并直接迁移」，扩展才将歌曲文字与歌单名称通过当前会话直接发送到 `music.163.com` 创建批量任务。此接口按网易云默认可见性创建歌单，可能公开；扩展不承诺私密。查询仅请求已有任务状态及返回歌单的只读信息，不自动重新创建任务。
@@ -127,7 +127,7 @@ This extension sends no data to the developer or unrelated third parties. It rea
 
 ### Where data goes
 
-- Album representative-song metadata is queried only from the explicitly enabled Deezer API. Queries contain album titles and artist names. Reviewed results are cached locally for 30 days. Missing matches are collapsed behind a count button; users may select an item and open its original RYM page. Old provider records are retained, and new queries do not switch to those services.
+- Album representative-song metadata is queried only from the explicitly enabled Deezer API. Queries contain album titles and artist names. Reviewed results are cached locally for 30 days. Missing matches are collapsed behind a count button; users may select an item and open its original RYM page. List migration separately reads first tracks from same-origin RYM release pages on request, reuses existing first-track caches and caches results locally for 30 days. It does not query Deezer. Old provider records are retained.
 
 - NetEase business requests go to `music.163.com` using your own session. List imports also fetch the selected RYM list's same-origin pages as needed.
 - In "local service" mode the extension additionally talks to `127.0.0.1:16300`, a process on your own machine.
@@ -209,7 +209,7 @@ v0.2.68 起，专辑收藏状态的写前/写后核对改用 musicu `music.music
 
 ### 历史查询流程与既有记录说明
 
-以下保留旧版本的缓存、字段及流程说明。旧曲库、模型与专辑首曲查询模式已在 v0.2.96 退出；当前歌曲资料查询只使用上文的 Deezer 流程。RYM 条目读取和既有记录继续按其隔离规则保留。
+以下保留旧版本的缓存、字段及流程说明。旧曲库与模型查询模式已在 v0.2.96 退出；v0.2.97 恢复 List 的 RYM 专辑首曲读取，评分与独立代表曲查询使用上文的 Deezer 流程。RYM 条目读取和既有记录继续按其隔离规则保留。
 
 ### v0.2.81 本人 Collection 自动缓存
 

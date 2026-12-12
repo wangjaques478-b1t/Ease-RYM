@@ -28,12 +28,13 @@ function fixture(options = {}) {
     fetchPage: async url => { fetched.push(url); if (options.fetch) return options.fetch(url); return doc({ entries: [entry('Second')], next: null }); },
     el: (tag, props, children) => ({ tag, props: props || {}, children: children ? (Array.isArray(children) ? children : [children]) : [],
       appendChild(node) { this.children.push(node); } }),
+    lookupAlbum: async entry => {
+      calls.push({ path: entry.url || '/release/album/artist/fixture/', entry });
+      if (options.resolveAlbum) return options.resolveAlbum(entry);
+      return { ok: true, found: false, reason: '外部曲库未找到可用首曲' };
+    },
     bridge: async (path, args) => {
       calls.push({ path, args });
-      if (path.startsWith('/metadata/album-representative?')) {
-        if (options.resolveAlbum) return options.resolveAlbum(path, args);
-        return { ok: true, found: false, reason: '外部曲库未找到可用首曲' };
-      }
       if (path === '/playlist/migrate/submit') return migration.submit(args.body);
       if (path === '/playlist/migrate/attach') return migration.attach(args.body);
       if (path.startsWith('/playlist/migrate/status?')) return migration.status(new URL('https://fixture' + path).searchParams.get('requestId'));
@@ -87,7 +88,7 @@ test('album entries use the first album and its literal first track, preserving 
   assert.equal(copied, 'Before - Artist\nIntro - Guest\nAfter - Artist\nIntro - Guest');
   assert.equal(h.view.state.migration.converted.length, 2);
   assert.equal(h.view.state.migration.converted[0].album, 'Winter deluxe');
-  assert.equal(h.calls.length, 1); assert.match(h.calls[0].path, /^\/metadata\/album-representative\?/);
+  assert.equal(h.calls.length, 1); assert.match(h.calls[0].path, /^\/release\//);
   assert.equal(h.external.length, 0);
 });
 
@@ -123,8 +124,8 @@ test('unresolved external albums are explicitly excluded with the supplied reaso
 test('one failure among 32 albums does not stop the rest; retry only resolves that failure', async () => {
   const attempted=[]; let failing=true, copied=0;
   const albums=Array.from({length:32},(_,i)=>entry(i===1?'Aesthetically Speaking':'Album '+i,'album'));
-  const h=fixture({page:{entries:albums,next:null},copyText:async()=>{copied++;},resolveAlbum:path=>{
-    const title=new URL(path,'https://fixture').searchParams.get('title'); attempted.push(title);
+  const h=fixture({page:{entries:albums,next:null},copyText:async()=>{copied++;},resolveAlbum:item=>{
+    const title=item.title; attempted.push(title);
     return title==='Aesthetically Speaking'&&failing?{ok:false,message:'iTunes 连接超时，已暂停 60 秒'}
       :{ok:true,found:true,title:title+' Intro',artist:'Artist',provider:'iTunes'};
   }});
@@ -221,8 +222,8 @@ test('at most three album lookups run at once and out-of-order responses preserv
   let active = 0, max = 0;
   const releases = new Map();
   const h = fixture({ page: { entries: ['A','B','C','D'].map(name => entry(name, 'album')), next: null },
-    resolveAlbum: path => new Promise(resolve => {
-      const title = new URL(path, 'https://fixture').searchParams.get('title'); active++; max = Math.max(max, active);
+    resolveAlbum: item => new Promise(resolve => {
+      const title = item.title; active++; max = Math.max(max, active);
       releases.set(title, () => { active--; resolve({ ok: true, found: true, title: title + ' Intro', artist: 'Artist', provider: 'Spotify' }); });
     }) });
   const task = h.view.generateMigration(); await new Promise(resolve => setImmediate(resolve));

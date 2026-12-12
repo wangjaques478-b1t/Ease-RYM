@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ease RYM",
-  "version": "0.2.96",
+  "version": "0.2.97",
   "description": "在 RYM 搜索与播放网易云音乐，收藏、阅读评论和导入 list；可选启用 QQ 音乐专辑、单曲与艺人查询。",
   "permissions": [
     "storage",
@@ -44,6 +44,7 @@
         "lib/platform.js",
         "lib/playback.js",
         "lib/list-import.js",
+        "lib/rym-first-track.js",
         "lib/album-songs-ui.js",
         "lib/list-import-ui.js",
         "lib/qqmusic.js",

@@ -23,14 +23,16 @@ test('jobs enforce origin owner, single running batch, pause and interrupted-wor
  const reboot=Jobs.create({service,session});const r=await reboot.handle({type:'albumSongsStatus',id:msg.id},'page');assert.equal(r.done,true);assert.equal(r.report.paused,true);assert.equal(r.report.provider,'Deezer');
  finish({ok:true,provider:'Deezer',rows:[]});await new Promise(r=>setImmediate(r));assert.equal((await jobs.handle({type:'albumSongsStatus',id:msg.id},'page')).done,true);
 });
-test('production UI and optional permissions only expose Deezer metadata, with retired modules explicitly excluded from publishing',async()=>{
+test('Deezer representative queries retain permissions while List ships its RYM first-track reader',async()=>{
  const manifest=require('../extension/manifest.json'),popup=fs.readFileSync(require('node:path').join(__dirname,'../extension/popup.html'),'utf8');
  assert.ok(manifest.optional_host_permissions.includes('https://api.deezer.com/*'));
  assert.ok(!manifest.optional_host_permissions.some(u=>/spotify|tavily|itunes|musicbrainz/.test(u)));
  assert.ok(!popup.includes('spotify-client-id')&&!popup.includes('tavily-key')&&!popup.includes('iTunes'));
  assert.ok(manifest.content_scripts[0].js.includes('lib/album-songs-ui.js'));
- assert.ok(!manifest.content_scripts[0].js.some(n=>/itunes|manual-first|rym-first/.test(n)));
+ assert.ok(!manifest.content_scripts[0].js.some(n=>/itunes|manual-first/.test(n)));
+ assert.ok(manifest.content_scripts[0].js.includes('lib/rym-first-track.js'));
  const {isRetiredMetadata}=await import('../scripts/lib/retired-metadata.mjs');
  for(const name of ['lib/spotify.js','lib/tavily.js','lib/itunes-catalog.js','lib/manual-first-track.js','spotify-test.html'])assert.equal(isRetiredMetadata(name),true);
  assert.equal(isRetiredMetadata('lib/deezer.js'),false);
+ assert.equal(isRetiredMetadata('lib/rym-first-track.js'),false);
 });

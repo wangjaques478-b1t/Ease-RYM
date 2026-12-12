@@ -35,8 +35,23 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width':1150,'height':950},device_scale_factor=1.5)
     errors, requests = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.route('https://rateyourmusic.com/**', lambda route: (requests.append(route.request.url), route.fulfill(status=200,
-        content_type='text/html',body=second if '/2/' in route.request.url else first))[-1])
+    def serve_rym(route):
+        url = route.request.url
+        requests.append(url)
+        if '/release/' in url:
+            if page.evaluate("localStorage.getItem('mock_403')"):
+                route.fulfill(status=403, content_type='text/html', body='<title>Blocked</title>')
+                return
+            slug = url.rstrip('/').split('/')[-1]
+            title = 'Winter' if slug == 'winter' else titles[int(slug.split('-')[-1])]
+            if title == 'Aesthetically Speaking' and page.evaluate("localStorage.getItem('mock_timeout')"):
+                body = '<title>Release</title><p>No tracklist</p>'
+            else:
+                body = f'<title>Release</title><div id="tracks"><div class="track"><span class="tracklist_num">1</span><span class="tracklist_title">{title} Intro</span></div><div class="track"><span class="tracklist_num">2</span><span class="tracklist_title">Later Song</span></div></div>'
+            route.fulfill(status=200, content_type='text/html', body=body)
+        else:
+            route.fulfill(status=200, content_type='text/html', body=second if '/2/' in url else first)
+    page.route('https://rateyourmusic.com/**', serve_rym)
     page.add_init_script('''(() => {
       const icon=ICON;
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
@@ -69,16 +84,7 @@ with sync_playwright() as p:
               migrationService.attach(body):migrationService.status(url.searchParams.get('requestId'));
             task.then(callback).catch(error=>callback({ok:false,message:error.message}));return;
           }
-          if(url.pathname==='/metadata/album-first'){
-            if(localStorage.getItem('mock_32')){
-              const title=url.searchParams.get('title');
-              const tried=JSON.parse(localStorage.getItem('mock_metadata_calls')||'[]');tried.push(title);
-              localStorage.setItem('mock_metadata_calls',JSON.stringify(tried));
-              result=title==='Aesthetically Speaking'&&localStorage.getItem('mock_timeout')
-                ?{ok:false,message:'MusicBrainz 连接超时，已暂停 60 秒；iTunes 未取得首曲'}
-                :{ok:true,found:true,title:title+' Intro',artist:'Artist',album:title,provider:'iTunes'};
-            }else result={ok:true,found:true,title:'Winter Intro',artist:'Artist',album:'Winter Album',provider:'MusicBrainz'};
-          }
+          if(url.pathname.startsWith('/metadata/'))throw Error('List must not query external metadata: '+url.pathname);
           else if(url.pathname==='/login/status')result=localStorage.getItem('mock_logout')?{ok:true,loggedIn:false}:{ok:true,loggedIn:true,profile:{userId:7,nickname:'Fixture User'}};
           else if(url.pathname.startsWith('/search/')){
             const attempt=Number(localStorage.getItem('mock_search_count')||0)+1;
@@ -114,8 +120,8 @@ with sync_playwright() as p:
     text='First Christmas - Artist\nWinter Intro - Artist\nFirst Christmas - Artist\nMissing Christmas - Artist'
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value(text)
     assert page.evaluate("Number(localStorage.getItem('mock_search_count')||0)")==0
-    expect(page.get_by_text('未包含 1 项 · 点击查看原因',exact=True)).to_be_visible()
-    page.get_by_text('未包含 1 项 · 点击查看原因',exact=True).click()
+    expect(page.get_by_role('button', name='查看未包含（1）',exact=True)).to_be_visible()
+    page.get_by_role('button', name='查看未包含（1）',exact=True).click()
     expect(page.get_by_text(re.compile('Someone.*不是单曲条目'))).to_be_visible()
     page.get_by_text('已将 1 张专辑转换为首曲 · 点击核对',exact=True).click()
     expect(page.get_by_text(re.compile('Winter Album.*Winter Intro'))).to_be_visible()
@@ -153,7 +159,9 @@ with sync_playwright() as p:
     page.get_by_role('button',name='生成迁移文本',exact=True).click()
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value(text)
     assert page.evaluate("Number(localStorage.getItem('mock_search_count')||0)")==0
-    assert page.evaluate("JSON.parse(localStorage.getItem('mock_storage'))")==legacy
+    saved=page.evaluate("JSON.parse(localStorage.getItem('mock_storage'))")
+    assert all(saved.get(key)==value for key,value in legacy.items())
+    assert any(key.startswith('ne_rym_first_track_v1:') for key in saved)
     expect(page.get_by_text('逐首匹配导入（原方式）',exact=True)).to_have_count(0)
     page.evaluate('localStorage.clear()')
     page.reload(wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
@@ -202,13 +210,28 @@ with sync_playwright() as p:
     expect(page.get_by_text(re.compile('已处理全部 32 张专辑，其中 1 张首曲查询失败'))).to_be_visible()
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name=re.compile('确认并直接迁移'))).to_have_count(0)
-    assert len(page.evaluate("JSON.parse(localStorage.getItem('mock_metadata_calls'))"))==32
+    album_reads=[url for url in requests if '/release/album/artist/album-' in url]
+    assert len(album_reads)==32
     assert page.locator('.panel').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
     page.evaluate("localStorage.removeItem('mock_timeout')")
     retry.click()
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value('\n'.join(title+' Intro - Artist' for title in titles))
-    attempts=page.evaluate("JSON.parse(localStorage.getItem('mock_metadata_calls'))")
-    assert len(attempts)==33 and attempts[-1]=='Aesthetically Speaking'
+    attempts=[url for url in requests if '/release/album/artist/album-' in url]
+    assert len(attempts)==33 and attempts[-1].endswith('/album-1/')
+    # Generating again must reuse the RYM cache, without any additional release reads.
+    page.get_by_role('button',name='重新生成迁移文本',exact=True).click()
+    expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value('\n'.join(title+' Intro - Artist' for title in titles))
+    assert len([url for url in requests if '/release/album/artist/album-' in url])==33
+    expect(page.get_by_role('button',name=re.compile('Deezer'))).to_have_count(0)
+    assert page.evaluate("Number(localStorage.getItem('mock_migrate_count')||0)")==0
+    # A challenged release stops the batch and cannot publish partial text.
+    before=len([url for url in requests if '/release/' in url])
+    page.evaluate("localStorage.clear();localStorage.setItem('mock_403','1')")
+    page.reload(wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
+    page.get_by_role('button',name='生成迁移文本',exact=True).click()
+    expect(page.get_by_text('整批暂停，后续专辑尚未读取；不是这些专辑都没有首曲。',exact=True)).to_be_visible()
+    expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_count(0)
+    assert len([url for url in requests if '/release/' in url])-before<=3
     assert page.evaluate("Number(localStorage.getItem('mock_migrate_count')||0)")==0
     assert not errors,errors
     print(json.dumps({'browser_checks':'passed','pages':2,'entries':5,'migration_lines':4,

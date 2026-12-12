@@ -998,7 +998,7 @@
     const openedPanel = panelEl;
     if(ctx.type==='rating-print'){ui.loading=false;openSyncView();return;}
     if (ui.mode === 'list') {
-      const albumLookup = createAlbumLookup(() => panelEl === openedPanel);
+      const albumLookup = createAlbumLookup(() => panelEl === openedPanel, { rymFirst: true });
       const fetchPage = albumLookup.fetchPage;
       const view = NEListImportUI.create({ el, bridge, render: renderPanel, login: () => ui.login,
         storage: chrome.storage.local, scope: async () => (await getSettings()).mode || 'pure',
@@ -1456,8 +1456,8 @@
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
   }
 
-  // list 与评分迁移共用原 list 的请求、缓存和外部曲库备用流程。
-  function createAlbumLookup(isActive) {
+  // List 沿用 RYM 专辑首曲；评分的 Deezer 代表曲流程独立保留。
+  function createAlbumLookup(isActive, { rymFirst = false } = {}) {
     const controller = new AbortController();
     const fetchPage = async url => {
         if(controller.signal.aborted)throw Error('面板已关闭');
@@ -1471,6 +1471,11 @@
         return new DOMParser().parseFromString(await response.text(), 'text/html');
         } finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort); }
     };
+    if (rymFirst) {
+      const lookup = NERYMFirstTrack.create({ base: location.href, fetchPage, storage: chrome.storage.local,
+        active: () => isActive() && !controller.signal.aborted });
+      return { fetchPage, resolve: lookup.resolve, cachedMany: lookup.cachedMany, dispose: () => controller.abort() };
+    }
     const resolve=entry=>{if(!isActive()||controller.signal.aborted)throw Error('面板已关闭');return bridge('/metadata/album-representative?title='+encodeURIComponent(entry.title)+'&artist='+encodeURIComponent(entry.artist),{timeout:75000});};
     return {fetchPage,resolve,cachedMany:entries=>NEAlbumSongsUI.cachedMany(chrome.storage.local,entries),dispose:()=>controller.abort()};
   }
