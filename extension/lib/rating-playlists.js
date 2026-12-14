@@ -28,40 +28,47 @@
     }
     return null;
   }
-  function findTarget(playlists, score, bindings = {}) {
-    if (Object.prototype.hasOwnProperty.call(bindings, String(score))) {
-      const target = playlists.find(p => String(p.id) === bindings[String(score)]);
-      if (!target) throw Error(Number(score).toFixed(1) + ' 星绑定的歌单已不可用，请重新绑定已有歌单');
-      return target;
+  function bindingRules(aoty) {
+    const values = aoty ? EaseAOTY.bands : scores;
+    const label = n => aoty ? EaseAOTY.label(n) : Number(n).toFixed(1) + ' 星';
+    const nameFor = n => aoty ? 'AOTY · ' + label(n) : playlistName(n);
+    function findTarget(playlists, score, bindings = {}) {
+      if (Object.prototype.hasOwnProperty.call(bindings, String(score))) {
+        const target = playlists.find(p => String(p.id) === bindings[String(score)]);
+        if (!target) throw Error(label(score) + '绑定的歌单已不可用，请重新绑定已有歌单');
+        return target;
+      }
+      const name = nameFor(score), matches = playlists.filter(p => p.name === name);
+      if (matches.length > 1) throw Error('有多个「' + name + '」，请绑定其中一个歌单，或重命名多余歌单后刷新');
+      return matches[0] || null;
     }
-    const name = playlistName(score), matches = playlists.filter(p => p.name === name);
-    if (matches.length > 1) throw Error('有多个「' + name + '」，请绑定其中一个歌单，或重命名多余歌单后刷新');
-    return matches[0] || null;
-  }
-  function bindingKey(platform, userId) { return 'ease_rating_playlists_v1:' + platform + ':' + userId; }
-  function cleanBindings(raw) {
-    const bindings = {};
-    for (const score of scores) {
-      const value = raw?.[String(score)];
-      if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) bindings[String(score)] = value;
+    function bindingKey(platform, userId) { return (aoty ? 'ease_aoty_rating_playlists_v1:' : 'ease_rating_playlists_v1:') + platform + ':' + userId; }
+    function cleanBindings(raw) {
+      const bindings = {};
+      for (const score of values) {
+        const value = raw?.[String(score)];
+        if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) bindings[String(score)] = value;
+      }
+      return bindings;
     }
-    return bindings;
-  }
-  function bindPlaylist(playlists, bindings, score, id) {
-    if (!validScore(score)) throw Error('请先选择你的评分');
-    const next = cleanBindings(bindings), key = String(Number(score));
-    if (id) {
-      if (!playlists.some(p => String(p.id) === String(id))) throw Error('只能绑定当前账号拥有的歌单，请刷新');
-      next[key] = String(id);
-    } else delete next[key];
-    const target = findTarget(playlists, score, next);
-    if (target) for (const other of scores) {
-      if (other === Number(score)) continue;
-      let occupied; try { occupied = findTarget(playlists, other, next); } catch (_) { continue; }
-      if (occupied && String(occupied.id) === String(target.id)) throw Error('这个歌单已用于 ' + other.toFixed(1) + ' 星，请为不同星级选择不同歌单');
+    function bindPlaylist(playlists, bindings, score, id) {
+      if (aoty ? !values.includes(score) : !validScore(score)) throw Error('请先选择你的评分');
+      const next = cleanBindings(bindings), key = String(Number(score));
+      if (id) {
+        if (!playlists.some(p => String(p.id) === String(id))) throw Error('只能绑定当前账号拥有的歌单，请刷新');
+        next[key] = String(id);
+      } else delete next[key];
+      const target = findTarget(playlists, score, next);
+      if (target) for (const other of values) {
+        if (other === Number(score)) continue;
+        let occupied; try { occupied = findTarget(playlists, other, next); } catch (_) { continue; }
+        if (occupied && String(occupied.id) === String(target.id)) throw Error('这个歌单已用于 ' + label(other) + (aoty ? '，请为不同分段选择不同歌单' : '，请为不同星级选择不同歌单'));
+      }
+      return next;
     }
-    return next;
+    return {values, label, nameFor, findTarget, bindingKey, cleanBindings, bindPlaylist};
   }
+  const {findTarget, bindingKey, cleanBindings, bindPlaylist} = bindingRules(false);
   // 不按可播放状态过滤，前奏和无版权曲目也不能被悄悄换成第二首。
   function firstTrack(album) {
     const song = album?.songs?.[0];
@@ -90,10 +97,13 @@
     }
     throw Error('歌单数量超过读取上限，请在音乐平台整理后重试');
   }
-  function createView({platform, album, call, back, active, withWrite}) {
+  function createView({platform, album, call, back, active, withWrite, site}) {
+    const aoty = site === 'aoty';
+    const {values:scores, label:scoreLabel, nameFor:playlistName, findTarget, bindingKey, cleanBindings, bindPlaylist} = bindingRules(aoty);
+    let selectedScore = null;
     const box = document.createElement('section'); box.className = 'playlist-picker rating-playlists';
     box.setAttribute('aria-label', '评分歌单');
-    const state = {score:readPersonalRating(), song:null, playlists:[], userId:'', loading:false,
+    const state = {score:aoty ? null : readPersonalRating(), song:null, playlists:[], userId:'', loading:false,
       busy:false, loaded:false, error:'', result:'', uncertain:false, visibility:false,
       bindings:{}, bindingChoice:null, bindingOpen:false, bindingBusy:false, bindingMessage:'', creationRejected:false, progress:''};
     const current = () => active() && box.isConnected;
@@ -107,6 +117,21 @@
     function scoreField() {
       const locked = state.busy || state.bindingBusy;
       const field = node('div', '', 'rating-field');
+      if (aoty) {
+        const select = node('select');
+        select.setAttribute('aria-label','AOTY 个人评分');
+        select.add(new Option('选择分数',''));
+        for (let n = 100; n >= 0; n--) select.add(new Option(n + ' / 100', String(n)));
+        select.disabled = locked;
+        select.value = selectedScore ?? '';
+        select.addEventListener('change', () => {
+          selectedScore = EaseAOTY.score(select.value);
+          state.score = EaseAOTY.band(selectedScore);
+          state.result = ''; state.bindingChoice = null; state.bindingMessage = ''; render();
+        });
+        field.append(node('span','AOTY 个人评分'), select);
+        return field;
+      }
       const stars = node('div', '', 'rating-stars');
       stars.setAttribute('role', 'radiogroup'); stars.setAttribute('aria-label', '你的评分');
       const halves = [], fills = [], readout = node('span', '', 'rating-value');
@@ -164,22 +189,25 @@
       box.append(node('div', '专辑：' + album.name + (album.artist ? ' — ' + album.artist : ''), 'playlist-target'),
         node('div', '首曲：' + (state.song ? state.song.name + (state.song.artist ? ' — ' + state.song.artist : '') : '读取中…'), 'playlist-target'));
       box.appendChild(scoreField());
-      box.appendChild(node('div', '可先在 RYM 评星，再点「读取我的 RYM 评分」；也可直接选择星级。此处选星仅用于歌单分类。', 'playlist-help'));
-      box.appendChild(button('读取我的 RYM 评分', () => {
-        state.score = readPersonalRating(); state.result = ''; state.bindingChoice = null; state.bindingMessage = '';
-        state.error = state.score === null ? '尚未读到个人评分，请保存 RYM 评分后重试，或手动选择星级。' : ''; render();
-      }, state.busy || state.bindingBusy));
+      if (aoty) box.appendChild(node('div','选择的分数仅用于将首曲加入对应分段的歌单。','playlist-help'));
+      else {
+        box.appendChild(node('div', '可先在 RYM 评星，再点「读取我的 RYM 评分」；也可直接选择星级。此处选星仅用于歌单分类。', 'playlist-help'));
+        box.appendChild(button('读取我的 RYM 评分', () => {
+          state.score = readPersonalRating(); state.result = ''; state.bindingChoice = null; state.bindingMessage = '';
+          state.error = state.score === null ? '尚未读到个人评分，请保存 RYM 评分后重试，或手动选择星级。' : ''; render();
+        }, state.busy || state.bindingBusy));
+      }
       const ready = state.loaded && !state.loading && !state.busy && !state.bindingBusy;
       const count = scores.filter(score => { try { return Boolean(findTarget(state.playlists, score, state.bindings)); } catch (_) { return false; } }).length;
-      box.appendChild(node('div', '评分歌单：' + count + ' / 10 · RYM · 0.5 星 至 RYM · 5.0 星；同名歌单直接复用。'
+      box.appendChild(node('div', '评分歌单：' + count + ' / ' + scores.length + (aoty ? ' · AOTY 分段。同名歌单直接复用。' : ' · RYM · 0.5 星 至 RYM · 5.0 星；同名歌单直接复用。')
         + (platform === 'qq' ? '' : '新建为私密歌单。'), 'playlist-help'));
       if (platform === 'qq') {
         const label = node('label', '', 'playlist-help'), check = node('input'); check.type = 'checkbox'; check.checked = state.visibility; check.disabled = state.busy;
         check.addEventListener('change', () => { state.visibility = check.checked; render(); });
         label.append(check, document.createTextNode('我确认新建歌单使用 QQ 默认可见性')); box.appendChild(label);
       }
-      box.appendChild(button(count === 10 ? '10 个评分歌单已就绪' : '建立 / 补齐 10 个评分歌单', initialize,
-        !ready || count === 10 || state.uncertain || platform === 'qq' && !state.visibility));
+      box.appendChild(button(count === scores.length ? scores.length + ' 个评分歌单已就绪' : '建立 / 补齐 ' + scores.length + ' 个评分歌单', initialize,
+        !ready || count === scores.length || state.uncertain || platform === 'qq' && !state.visibility));
       let target = null, targetError = '';
       if (state.score !== null) { try { target = findTarget(state.playlists, state.score, state.bindings); } catch (err) { targetError = err.message; } }
       box.appendChild(renderBindings(ready));
@@ -199,15 +227,15 @@
       const summary = node('summary', '绑定已有歌单');
       summary.addEventListener('click', event => { event.preventDefault(); state.bindingOpen = !details.open; details.open = state.bindingOpen; });
       details.appendChild(summary);
-      details.appendChild(node('div', '为当前星级选择一个已有歌单。绑定只保存在本机；歌单名称、内容和可见性保持原样，导入首曲需要另点确认。不同星级使用不同歌单。', 'playlist-help'));
-      const select = node('select'); select.setAttribute('aria-label', '绑定当前星级的歌单');
+      details.appendChild(node('div', '为当前评分选择一个已有歌单。绑定只保存在本机；歌单名称、内容和可见性保持原样，导入首曲需要另点确认。不同评分使用不同歌单。', 'playlist-help'));
+      const select = node('select'); select.setAttribute('aria-label', aoty ? '绑定当前分段的歌单' : '绑定当前星级的歌单');
       select.appendChild(new Option('自动匹配同名评分歌单', ''));
       for (const p of state.playlists) select.appendChild(new Option(p.name + (p.private ? '（私密）' : ''), String(p.id)));
       const choice = state.bindingChoice ?? (state.bindings[String(state.score)] || '');
       if (choice && !state.playlists.some(p => String(p.id) === choice)) select.appendChild(new Option('原绑定歌单已不可用，请重新选择', choice));
       select.value = choice; select.disabled = !ready || state.score === null;
       select.addEventListener('change', () => { state.bindingChoice = select.value; state.bindingMessage = ''; });
-      details.append(select, button(state.bindingBusy ? '保存中…' : '保存当前星级绑定', saveBinding, !ready || state.score === null));
+      details.append(select, button(state.bindingBusy ? '保存中…' : aoty ? '保存当前分段绑定' : '保存当前星级绑定', saveBinding, !ready || state.score === null));
       if (state.bindingMessage) { const m = node('div', state.bindingMessage, 'playlist-result'); m.setAttribute('role', 'status'); details.appendChild(m); }
       return details;
     }
@@ -219,7 +247,7 @@
         const stored = await chrome.storage.local.get(key);
         const next = bindPlaylist(state.playlists, cleanBindings(stored[key]), score, id);
         await chrome.storage.local.set({[key]:next});
-        state.bindings = next; state.result = ''; state.bindingMessage = score.toFixed(1) + ' 星绑定已保存。';
+        state.bindings = next; state.result = ''; state.bindingMessage = scoreLabel(score) + '绑定已保存。';
       } catch (err) { state.error = err.message || '绑定保存失败，请重试'; }
       finally { state.bindingBusy = false; if (current()) render(); }
     }
@@ -284,7 +312,7 @@
           state.playlists.push(r.playlist); made++;
           state.progress = '已新建 ' + made + ' / ' + missing.length + ' 个评分歌单…'; if (current()) render();
         }
-        state.progress = '已新建 ' + made + ' 个评分歌单，10 个已就绪。';
+        state.progress = '已新建 ' + made + ' 个评分歌单，' + scores.length + ' 个已就绪。';
       });
     }
     async function add() {

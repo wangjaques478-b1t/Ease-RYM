@@ -1,10 +1,6 @@
 'use strict';
 (() => {
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
-  const queues = new Map();
-  // 请求起点至少间隔 0.35 秒，最多 3 个请求在途，不等待上一张全部返回；
-  // 一旦站点返回挑战或限流，就整体退回 1.5 秒并冷却 60 秒，不靠猜测反复试。
-  const FAST_GAP = 350, SLOW_GAP = 1500;
   function releaseUrl(value, base) {
     const url = new URL(value, base), source = new URL(base);
     if (url.origin !== source.origin || url.protocol !== 'https:' || url.username || url.password
@@ -47,89 +43,99 @@
     if (!artist || (!artists.length && /^(?:various artists|various|v\.?a\.?)$/i.test(artist))) throw new Error('RYM 首曲未标明实际艺人');
     return { ok: true, found: true, title, artist, album: entry.title, provider: 'RYM', url };
   }
+  const legacyKey = entry => 'ne_album_metadata_v1:' + JSON.stringify([clean(entry.title).toLowerCase(), clean(entry.artist).toLowerCase()]);
+  // 批读与单查共用的命中校验：过期、空歌名、空艺人都不算命中；旧缓存补齐来源说明，不冒充 RYM 已验证。
+  function usable(hit, time) {
+    return Boolean(hit?.expires > time && typeof hit.result?.title === 'string' && hit.result.title.trim()
+      && typeof hit.result.artist === 'string' && hit.result.artist.trim());
+  }
+  function fromCache(hit, legacy) {
+    return { ok: true, found: true, ...hit.result, cached: true,
+      provider: hit.result.provider || (legacy ? '旧缓存（来源未记录）' : 'RYM') };
+  }
   function create({ base, fetchPage, storage, external, active = () => true, now = Date.now,
-    sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-    const pending = new Map();
-    const origin = new URL(base).origin;
-    if (!queues.has(origin)) queues.set(origin, { tail: Promise.resolve(), nextAt: 0, until: 0, gap: FAST_GAP, running: 0, waiters: [] });
-    const queue = queues.get(origin);
-    const cooldownKey = 'ne_rym_metadata_cooldown_v1:' + origin;
+    locks = globalThis.navigator?.locks }) {
+    const pending = new Map(), controller = new AbortController();
+    const guard = () => { if (controller.signal.aborted || !active()) throw Error('面板已关闭'); };
     const get = async key => { try { return (await storage?.get?.(key))?.[key]; } catch (_) { return undefined; } };
-    const set = async (key, value) => { try { await storage?.set?.({ [key]: value }); } catch (_) { /* 缓存写入失败不丢弃已解析结果。 */ } };
+    const set = async (key, value) => {
+      try { await storage?.set?.({ [key]: value }); return true; }
+      catch (_) { return false; }
+    };
+    const keyOf = entry => { try { return releaseUrl(entry?.url, base); } catch (_) { return null; } };
+    async function readCache(entry, key) {
+      const cached = await get(key);
+      if (usable(cached, now())) return fromCache(cached, false);
+      if (!entry.skipLegacyCache) {
+        const prior = await get(legacyKey(entry));
+        if (usable(prior, now())) return fromCache(prior, true);
+      }
+      return null;
+    }
     function resolve(entry) {
-      const url = releaseUrl(entry.url, base);
-      const key = 'ne_rym_first_track_v1:' + url;
+      const url = releaseUrl(entry.url, base), key = 'ne_rym_first_track_v1:' + url;
       if (pending.has(key)) return pending.get(key);
-      const run = (async () => {
-        const cached = await get(key);
-        if (cached?.expires > now() && cached.result?.title && cached.result?.artist) return { ...cached.result, cached: true };
-        // 复用用户已经取得的外部首曲，避免升级后再查一遍那 13 张。
-        const legacyKey = 'ne_album_metadata_v1:' + JSON.stringify([clean(entry.title).toLowerCase(), clean(entry.artist).toLowerCase()]);
-        const prior = await get(legacyKey);
-        if (prior?.expires > now() && prior.result?.title && prior.result?.artist) return { ok: true, found: true, ...prior.result, cached: true };
-        let rymError,originalError;
-        const admission = queue.tail.catch(() => {}).then(async () => {
-          const check = async () => {
-            queue.until = Math.max(queue.until, Number(await get(cooldownKey)) || 0);
-            if (!active()) throw new Error('面板已关闭');
-            if (queue.until > now()) throw Object.assign(new Error('RYM 页面读取已暂停，请稍后重试或在浏览器完成站点验证'),{batchPaused:true,url});
-          };
-          await check();
-          while (queue.running >= 3) { await new Promise(resolve => queue.waiters.push(resolve)); await check(); }
-          if (queue.nextAt > now()) await sleep(queue.nextAt - now());
-          // 等待起点间隔期间，另一请求也可能刚返回限流；发出前再次检查。
-          await check();
-          queue.nextAt = now() + queue.gap;
-          queue.running++;
-        });
-        queue.tail = admission.catch(() => {});
-        const task = admission.then(async () => {
-          try {
-            const result = parse(await fetchPage(url), entry, url);
-            await set(key, { expires: now() + 30 * 86400000, result });
-            return result;
-          } catch (err) {
-            if ([403, 429, 503].includes(Number(err.status)) || /timeout|timed out|abort|fetch|网络/i.test(String(err.name) + ' ' + String(err.message))) {
-              queue.gap = SLOW_GAP;
-              queue.until = now() + 60000;
-              Object.assign(err,{batchPaused:true,url,retryAt:queue.until});
-              await set(cooldownKey, queue.until);
-            }
-            throw err;
-          } finally { queue.running--; queue.waiters.shift()?.(); }
-        });
-        try { return await task; } catch (err) { originalError=err;rymError = err.message || 'RYM 读取失败'; }
-        if (!active()) throw new Error('面板已关闭');
-        if(!external)throw originalError;
-        // 原曲目表缺失或暂时不可访问时，才按用户已授权的曲库设置补查。
+      const read = async () => {
+        guard();
+        const cached = await readCache(entry, key);
+        guard();
+        if (cached) return cached;
         try {
-          const result = await external(entry);
-          if (result?.ok && result.found && result.title && result.artist) return result;
-          throw new Error(result?.message || result?.reason || '备用曲库未取得首曲');
-        } catch (err) {
-          // 后备没有结果不能抹掉 RYM 的全局暂停；否则后续几百项会被误报为逐项失败。
-          throw Object.assign(new Error(rymError + '；备用曲库：' + (err.message || '查询失败')),
-            {batchPaused:Boolean(originalError?.batchPaused),url,retryAt:originalError?.retryAt});
+          const doc = await fetchPage(url);
+          guard();
+          const result = parse(doc, entry, url);
+          const saved = await set(key, {expires:now()+30*86400000,result});
+          guard();
+          return saved ? result : {...result,cacheWriteFailed:true};
+        } catch (error) {
+          guard();
+          const original = Object.assign(Error(error.message || 'RYM 页面读取失败'), {url,status:error.status});
+          if (!external) throw original;
+          // 仅兼容已显式注入的旧调用，当前 List 不接入外部首曲查询。
+          try {
+            const result = await external(entry);
+            guard();
+            if (result?.ok && result.found && result.title && result.artist) return result;
+            throw Error(result?.message || result?.reason || '备用曲库未取得首曲');
+          } catch (fallbackError) {
+            guard();
+            throw Object.assign(Error(original.message+'；备用曲库：'+(fallbackError.message || '查询失败')), {url,status:error.status});
+          }
         }
+      };
+      const task = (async () => {
+        guard();
+        const cached = await readCache(entry, key);
+        guard();
+        if (cached) return cached;
+        // 旧冷却记录保留但不读取。只锁同一发行，不给不同专辑添加等待或固定间隔。
+        return locks?.request
+          ? locks.request('ease-rym-album:'+url, {signal:controller.signal}, read)
+          : read();
       })().finally(() => pending.delete(key));
-      pending.set(key, run);
-      return run;
+      pending.set(key, task);
+      return task;
     }
     async function cachedMany(entries){
+      // 每项优先读发行 URL 缓存；同名不同发行时只读发行缓存，不让标题+艺人旧记录串版。
       const pairs=entries.map(entry=>{
-        try{return ['ne_rym_first_track_v1:'+releaseUrl(entry.url,base),'ne_album_metadata_v1:'+JSON.stringify([clean(entry.title).toLowerCase(),clean(entry.artist).toLowerCase()])];}
-        catch(_){return [];}
+        const url=keyOf(entry);
+        if(!url)return [];
+        const keys=[{key:'ne_rym_first_track_v1:'+url,legacy:false}];
+        if(!entry.skipLegacyCache)keys.push({key:legacyKey(entry),legacy:true});
+        return keys;
       });
-      let values;try{values=await storage?.get?.([...new Set(pairs.flat())]);}catch(_){values={};}
-      return pairs.map(keys=>{for(const key of keys){const hit=values?.[key];if(hit?.expires>now()&&hit.result?.title&&hit.result?.artist)return {ok:true,found:true,...hit.result,cached:true};}return null;});
+      let values;try{values=await storage?.get?.([...new Set(pairs.flat().map(item=>item.key))]);}catch(_){values={};}
+      const time=now();
+      return pairs.map(keys=>{for(const item of keys){const hit=values?.[item.key];if(usable(hit,time))return fromCache(hit,item.legacy);}return null;});
     }
-    return { resolve, cachedMany };
+    return { resolve, cachedMany, keyOf, dispose:()=>controller.abort() };
   }
   async function remember(doc,entry,base,storage){
-    const url=releaseUrl(entry.url,base),result=parse(doc,entry,url),origin=new URL(url).origin;
-    await storage.set({['ne_rym_first_track_v1:'+url]:{expires:Date.now()+30*86400000,result},
-      ['ne_rym_metadata_cooldown_v1:'+origin]:0});
-    const queue=queues.get(origin);if(queue)queue.until=0;
+    const url=releaseUrl(entry.url,base),result=parse(doc,entry,url);
+    // 正常浏览只写首曲缓存，不改动旧设置、冷却记录或任务数据。
+    try { await storage.set({['ne_rym_first_track_v1:'+url]:{expires:Date.now()+30*86400000,result}}); }
+    catch (_) { result.cacheWriteFailed=true; }
     return result;
   }
   const api = { create, parse, releaseUrl, remember };

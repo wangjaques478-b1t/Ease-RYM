@@ -95,3 +95,38 @@
   }
   .rym-netease-btn--floating { bottom: max(18px, env(safe-area-inset-bottom)) !important; }
 }
+
+.rym-netease-btn.ease-aoty { --rym-netease-size: 28px; margin: 0 6px !important; }
+.rym-netease-btn.ease-bandcamp-label,
+.rym-netease-btn.ease-aoty-label {
+  width: auto !important; height: 34px !important; gap: 6px;
+  padding: 4px 10px !important; border: 1px solid #8886 !important;
+  color: inherit; font: 600 13px system-ui; border-radius: 6px;
+}
+.ease-bandcamp-label .rym-netease-icon,
+.ease-aoty-label .rym-netease-icon { height: 20px; width: 20px; }
+.rym-netease-btn.ease-aoty-track { --rym-netease-size: 18px; }
+@media (hover: hover) and (pointer: fine) {
+  tr:not(:hover) .ease-aoty-track:not(:focus) { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .rym-netease-btn.ease-aoty { --rym-netease-size: 40px; }
+  .rym-netease-btn.ease-aoty-track { --rym-netease-size: 28px; }
+}
+
+.rym-netease-btn.ease-bandcamp { --rym-netease-size: 26px; margin: 3px 6px 6px 0 !important; }
+#band-name-location .ease-bandcamp { --rym-netease-size: 20px; margin: 0 0 0 5px !important; }
+.rym-netease-btn.ease-bandcamp-track { --rym-netease-size: 18px; margin: 0 0 0 5px !important; }
+@media (hover: hover) and (pointer: fine) {
+  tr:not(:hover) .ease-bandcamp-track:not(:focus) { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .rym-netease-btn.ease-bandcamp { --rym-netease-size: 36px; }
+  .rym-netease-btn.ease-bandcamp-track { --rym-netease-size: 26px; }
+}
+
+#name-section .ease-bandcamp { margin-top: 9px !important; }
+#name-section .ease-bandcamp-label .rym-netease-icon { display: none !important; }
+#name-section .ease-bandcamp-label { height: 29px !important; }
+#band-name-location:has(.ease-bandcamp) > .title { display: inline; }
+.rym-netease-btn.ease-bandcamp-fan { margin: 12px 0 0 2.6% !important; }

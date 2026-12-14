@@ -1,12 +1,20 @@
 # 隐私政策 / Privacy Policy
 
-最后更新：2026-12-07
+最后更新于 2026-12-14
 
 ## 中文
 
 ### 一句话
 
 本扩展不向开发者上传数据。在你的浏览器中读取 RYM 页面，向网易云发送你主动发起的音乐搜索和账号操作；list 分页读取只请求当前列表的同源页面。设置与恢复记录保存在本机。
+
+### Bandcamp 可选功能
+
+授权后读取 bandcamp.com 和艺人子域的作品信息、曲目表与当前页已加载的作品、公开收藏或愿望单。为显示收藏标记，可能向网易云发送专辑名和艺人名。搜索词会发往所选音乐平台。批量提取首曲按需读取 Bandcamp 公开专辑页，后台请求不带 Bandcamp 登录凭据，不获取音频。首曲在本机缓存 30 天。用户确认后才向目标平台提交歌单。撤销权限后保留本机缓存与任务记录。
+
+### AOTY 可选功能
+
+开启后，扩展读取 AOTY 页面的专辑、艺人、歌曲、曲目表以及所选用户清单和评分。首曲在本机缓存 30 天。为了显示收藏标记，扩展可能使用专辑名和艺人向网易云核对收藏。主动查询会向选择的音乐平台发送搜索词。批量补首曲按需请求 AOTY 同源专辑页。启用 Deezer 并发起代表曲查询时只发送专辑和艺人名。确认迁移时会将歌单名和曲目提交给目标音乐平台。来源地址、分组与任务记录在本机保存。撤销 AOTY 权限后保留这些本机记录。
 
 ### 扩展会接触哪些数据
 
@@ -102,6 +110,14 @@ v0.2.37 起，list 面板不再提供逐首搜索、准备、创建或继续旧�
 ### Summary
 
 This extension sends no data to the developer or unrelated third parties. It reads RYM pages in your browser and sends requested music searches and account actions to NetEase using your own session. List pagination requests stay within the selected list. Settings and recovery records are stored locally.
+
+### Optional Bandcamp support
+
+With permission, the extension reads releases, track lists, and loaded discography, public collection or wishlist entries on bandcamp.com and artist subdomains. Album and artist names may be sent to NetEase for collection badges. Searches go to the selected music service. Batch lookups request public album pages without Bandcamp credentials and cache first-track metadata locally for 30 days. The extension does not download Bandcamp audio. Playlist submission requires confirmation. Revoking access leaves local caches and task records intact.
+
+### Optional AOTY support
+
+When enabled, the extension reads music details, the current list or ratings page, and track lists on Album of the Year. It caches first tracks locally for 30 days. It may check album and artist names with NetEase to display collection badges. Searches go to the selected music service. List conversion can request album pages on the same AOTY origin. Optional Deezer lookups send album and artist names. Confirming a migration sends the playlist name and tracks to the target service. Source URLs, groups and recovery records remain local after access is revoked.
 
 ### Data the extension touches
 

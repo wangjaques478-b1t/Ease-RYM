@@ -111,7 +111,9 @@
     // 保留原始顺序及重复行，由用户核对；不把编号、说明或专辑名混入歌曲文本。
     return { text: lines.join('\n'), count: lines.length, excluded };
   }
-  const api = { canonical, safePage, pageNumber, parse, norm, exact, choose, flatten, migration };
+  const api = { canonical, safePage, pageNumber, parse, norm, exact, choose, flatten, migration,
+    lookupConcurrency:16, lookupConcurrencyOptions:[1,4,8,16],
+    help:() => '读取完整 RYM list，专辑取原曲目表首曲（含前奏），单曲保留原条目。并发可选 1、4、8、16，默认 16 路，无固定请求间隔，不进入错误冷却。失败保留明细，其余继续，按原顺序保留重复项。' };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.NEListImport = api;
 })();

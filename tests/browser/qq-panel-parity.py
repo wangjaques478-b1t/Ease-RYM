@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright, expect
 import base64, json, os
 
 root=Path(__file__).resolve().parents[2]
-source='\n'.join((root/'extension'/f).read_text(encoding='utf-8') for f in ['lib/qqmusic.js','lib/qq-panel.js','content.js'])
+source='\n'.join((root/'extension'/f).read_text(encoding='utf-8') for f in json.loads((root/'extension/manifest.json').read_text('utf-8'))['content_scripts'][0]['js'])
 icon='data:image/png;base64,'+base64.b64encode((root/'extension/icons/netease256.png').read_bytes()).decode()
 qq_icon='data:image/svg+xml;base64,'+base64.b64encode((root/'extension/icons/qq.svg').read_bytes()).decode()
 fixture=r"""(() => {
@@ -12,7 +12,7 @@ fixture=r"""(() => {
   window.fixture={calls:[],saved:false,trackFailure:false,unknown:false,storage:{}};
   const album={id:42,mid:'album01',name:'Los Jaivas',artist:'Los Jaivas',year:'2007',cover:icon};
   const songs=[{id:101,mid:'track01',name:'First',artist:'Los Jaivas',duration:181000,paid:true},{id:102,mid:'track02',name:'Second',duration:65000}];
-  window.chrome={storage:{onChanged:{addListener(){}},local:{get:async key=>({[key]:fixture.storage[key]}),set:async data=>Object.assign(fixture.storage,data)}},runtime:{
+  window.chrome={storage:{onChanged:{addListener(){}},local:{get:async key=>Array.isArray(key)?Object.fromEntries(key.map(k=>[k,fixture.storage[k]])):({[key]:fixture.storage[key]}),set:async data=>Object.assign(fixture.storage,data)}},runtime:{
     getURL:path=>path.endsWith('qq.svg')?qqIcon:icon,
     sendMessage(msg,cb){
       fixture.calls.push(JSON.parse(JSON.stringify(msg)));if(!cb)return;

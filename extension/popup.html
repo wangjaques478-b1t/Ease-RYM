@@ -164,7 +164,7 @@
   </div>
 
   <div class="section">
-    <label for="music-provider">RYM 音乐平台</label>
+    <label for="music-provider">音乐平台</label>
     <select id="music-provider" style="width:100%;padding:10px;margin-top:6px;font:inherit">
       <option value="netease">网易云音乐</option>
       <option value="qq">QQ 音乐</option>
@@ -182,11 +182,21 @@
       <p class="sub">首次连接需补充 qq.com 根域及 HTTP/HTTPS Cookie 读取权限，以读取官网的普通 Cookie。只读取 QQ 音乐登录字段；实际接口请求始终使用 HTTPS。</p>
     </div>
   </div>
+  <div class="section">
+    <h3>Album of the Year</h3>
+    <button id="aoty-toggle" class="wide" disabled>启用 AOTY</button>
+    <p id="aoty-status" class="sub" role="status">启用后在 AOTY 页面使用上方选择的音乐平台。</p>
+  </div>
+  <div class="section">
+    <h3>Bandcamp</h3>
+    <button id="bandcamp-toggle" class="wide" disabled>启用 Bandcamp</button>
+    <p id="bandcamp-status" class="sub" role="status">在艺人和乐迷页面使用上方选择的音乐平台。</p>
+  </div>
   <div id="view" class="section"></div>
   <div class="section">
     <h3>评分批量迁移</h3>
     <p class="sub">直接选择 RYM 用户和评分范围，读取清单并批量处理，无需先打开 RYM 打印页。</p>
-    <button id="rating-workspace" class="wide">打开评分批处理</button>
+    <button id="rating-workspace" class="wide">打开 RYM 评分批处理</button>
   </div>
   <details class="catalog" id="catalog-settings">
     <summary>曲库查询</summary>
@@ -256,7 +266,7 @@
   </div>
 
   <div class="foot">
-    <span>在 RYM 专辑页点红色图标使用</span>
+    <span>在 RYM、AOTY 或 Bandcamp 页面点音乐平台图标使用</span>
     <span>
       <button id="probe" class="linkbtn">自检</button>
       <button id="search-diagnostic" class="linkbtn">搜索诊断</button>
@@ -267,6 +277,9 @@
   <script src="lib/playback.js"></script>
   <script src="lib/author.js"></script>
   <script src="lib/author-links.js"></script>
+  <script src="lib/aoty.js"></script>
+  <script src="lib/bandcamp.js"></script>
+  <script src="lib/site-popup.js"></script>
   <script src="popup.js"></script>
   <script src="lib/provider-controls.js"></script>
 </body>

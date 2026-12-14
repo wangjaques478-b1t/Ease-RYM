@@ -10,6 +10,7 @@
  * 会自动回落到本地服务——前提是它正在运行。
  */
 
+importScripts('lib/aoty.js', 'lib/bandcamp.js', 'lib/bandcamp-service.js', 'lib/site-access.js');
 importScripts('lib/platform.js', 'lib/vendor/qrcode.min.js', 'lib/weapi.js', 'lib/session-cookie.js', 'lib/page-request.js', 'lib/offscreen-session.js', 'lib/web-session.js', 'lib/album-comments.js', 'lib/playlists.js', 'lib/list-import-service.js', 'lib/migration-service.js', 'lib/author.js', 'lib/search.js', 'lib/netease.js', 'lib/release-badges.js', 'lib/official-login.js');
 
 const DEFAULT_BASE = 'http://127.0.0.1:16300';
@@ -298,13 +299,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === 'ne-offscreen') return false;
   (async () => {
     try {
+      const fromBandcamp = sender?.url && /(^|\.)bandcamp\.com$/i.test(new URL(sender.url).hostname);
+      if (fromBandcamp) {
+        const page = EaseBandcamp.route(sender.url);
+        if (sender.frameId !== 0 || !page || !await EaseBandcampAccess.allowed())
+          throw Error('请在扩展中启用 Bandcamp 并刷新支持的页面');
+        if (['getReleaseBadge','rememberReleaseCollection'].includes(msg?.type)) {
+          if (new URL(sender.url).pathname !== msg.pathname) throw Error('Bandcamp 页面已变化');
+          const album = page.type === 'album' ? page : EaseBandcamp.route(msg.ctx?.sourceUrl);
+          if (album?.type !== 'album' || new URL(album.sourceUrl).origin !== new URL(sender.url).origin)
+            throw Error('无效的 Bandcamp 专辑');
+          msg.pathname = album.sourceUrl;
+        }
+      }
+      const fromAoty = sender?.url && globalThis.EaseAOTY?.origins.includes(new URL(sender.url).origin);
+      if (fromAoty && (sender.frameId !== 0 || !await EaseAOTYAccess.allowed())) throw Error('请在扩展中启用 AOTY 后刷新页面');
+      if (fromAoty && ['getReleaseBadge','rememberReleaseCollection'].includes(msg?.type)) {
+        const page = EaseAOTY.route(sender.url);
+        if (page?.type !== 'album' || new URL(sender.url).pathname !== msg.pathname) throw Error('AOTY 专辑页已变化');
+      }
       switch (msg && msg.type) {
+        case 'syncBandcamp':
+          if (sender.url !== chrome.runtime.getURL('popup.html')) throw Error('请在扩展设置中启用 Bandcamp');
+          sendResponse({ok:true, enabled:await EaseBandcampAccess.sync()}); break;
+        case 'bandcampFirst':
+          if (!fromBandcamp) throw Error('请在 Bandcamp 清单中查询首曲');
+          sendResponse(await EaseBandcampService.read(sender.url,msg.url,EaseBandcampAccess.allowed)); break;
+        case 'syncAoty':
+          if (sender.url !== chrome.runtime.getURL('popup.html')) throw Error('请在扩展设置中启用 AOTY');
+          sendResponse({ok:true, enabled:await EaseAOTYAccess.sync()}); break;
         case 'albumSongsStart':
         case 'albumSongsStatus':
         case 'albumSongsStop': {
           const from = new URL(sender?.url || 'about:blank');
           const own = sender?.url?.startsWith(chrome.runtime.getURL(''));
-          if (!own && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或 RYM 面板查询 Deezer 代表曲');
+          if (!own && !fromAoty && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或 RYM 面板查询 Deezer 代表曲');
           const owner = JSON.stringify([sender.tab?.id ?? 'extension', sender.documentId || sender.url]);
           albumSongsJobs ||= NEAlbumSongsJobs.create({ service: getAlbumMetadata, session: chrome.storage.session,
             allowed: () => chrome.permissions.contains({ origins: NEAlbumMetadata.origins }) });
@@ -326,7 +355,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (/^\/(?:login|playlists|playlist|favourite|follow)(?:\/|\?|$)/.test(msg.path || '')) {
             if (sender?.url) {
               const from = new URL(sender.url), own = sender.url.startsWith(chrome.runtime.getURL(''));
-              if (!own && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或 RYM 音乐面板操作 QQ 账号');
+              if (!own && !fromAoty && !fromBandcamp && (from.protocol !== 'https:' || !/(^|\.)(rateyourmusic|sonemic)\.com$/.test(from.hostname))) throw Error('请在扩展或音乐面板操作 QQ 账号');
             }
             qqAccount ||= QQAccount.create({metadata:qqMusic});
             sendResponse(await qqAccount.handle(msg.path,msg.options));

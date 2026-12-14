@@ -10,13 +10,16 @@
   const gtk = value => { let h=5381; for (const c of value) h=((h<<5)+h+c.charCodeAt(0))|0; return h&0x7fffffff; };
   function create({ browser = chrome, request = fetch, metadata, now = Date.now } = {}) {
     const store = browser.storage.local, active = new Map();
-    let rpcTail = Promise.resolve(), writes = Promise.resolve(), lastAt = 0;
+    let rpcTail = Promise.resolve(), writes = Promise.resolve(), lastAt = -Infinity, lastWrite = -Infinity;
+    const lastMethod = new Map();
     const cookieNames=['uin','qm_keyst','qqmusic_key','wxuin','wxmusickey','login_type','euin','musicid','musickey','qqmusic_uin','p_uin'];
     async function readCookies(){
       const jar={},rank={},domains=new Set(),otherNames=new Set();let errors=0;const counts={seen:0,known:0,expired:0,foreignPartition:0};
       const urls=['https://y.qq.com/','https://u.y.qq.com/','https://y.qq.com/n/ryqq_v2/profile/like/song','https://y.qq.com/n/ryqq/profile','https://u.y.qq.com/cgi-bin/musicu.fcg'];
-      for(const url of urls){
-        let list;try{list=await browser.cookies.getAll({url});}catch(_){errors++;continue;}
+      const lists=await Promise.allSettled(urls.map(async url=>browser.cookies.getAll({url})));
+      for(const [index,url] of urls.entries()){
+        if(lists[index].status==='rejected'){errors++;continue;}
+        const list=lists[index].value;
         for(const c of list){
           const domain=String(c.domain||'').replace(/^\./,'');
           counts.seen++;
@@ -60,12 +63,15 @@
           +(wx?'; wxuin='+uin+'; wxmusickey='+key:'')};
     }
     async function rpc(module, method, param, auth, write = false) {
-      // Concern.ConcernSystemServer answers with an envelope but may omit the data object.
-      const concern=module==='Concern.ConcernSystemServer';
+      // Hearts and follows can return an acknowledgement without a data object.
+      const heart=write && module==='music.musicasset.PlaylistDetailWrite' && param.dirId===201;
+      const ackOnly=heart || module==='Concern.ConcernSystemServer';
       const run = rpcTail.then(async () => {
-        const fresh = await credential();
-        if (fresh.uin !== auth.uin || fresh.key !== auth.key) throw Error('QQ 登录态已变化，请重新检测账号后操作');
-        const gap = 650 - (now()-lastAt); if (gap>0) await new Promise(r=>setTimeout(r,gap)); lastAt=now();
+        // DNR rule 9102 is shared. Stay serial, space repeated calls and leave time
+        // for writes to propagate, without charging each distinct read another 650 ms.
+        const earliest=Math.max(lastAt+150,lastWrite+650,(lastMethod.get(method)??-Infinity)+650);
+        const gap=earliest-now();
+        if(gap>0)await new Promise(resolve=>setTimeout(resolve,gap));
         const boundary=await credential();
         if(boundary.uin!==auth.uin||boundary.key!==auth.key)throw Error('QQ 登录态已变化，请重新检测账号后操作');
         const target=endpoint;
@@ -79,6 +85,8 @@
           const desktop=method==='DoSearchForQQMusicDesktop';
           const comm = {ct:desktop?19:20,cv:desktop?2201:4747474,uin:auth.uin,authst:auth.key,g_tk:gtk(auth.key),
             g_tk_new_20200303:gtk(auth.key),...(desktop?{}:{platform:'yqq.json'}),format:'json',tmeLoginType:auth.loginType};
+          lastAt=now();lastMethod.set(method,lastAt);
+          if(write)lastWrite=lastAt;
           const res = await request(target,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000),
             method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({comm,req_0:{module,method,param}})});
           if(!res.ok) {
@@ -87,15 +95,19 @@
           }
           const json=await res.json(), part=json.req_0;
           if(desktop&&Number(part?.data?.meta?.is_filter)<0)throw Error('QQ 登录搜索受限（code '+part.code+'，filter '+part.data.meta.is_filter+'），请在 QQ 官网核对');
-          if(json.code!==0 || part?.code!==0 || (!concern&&(!part.data || typeof part.data!=='object'))) {
-            throw Error('QQ 接口拒绝请求（code '+(json.code||part?.code||'未知')+'）');
+          const code=json.code||part?.code||part?.data?.code||(heart && part?.data?.retCode);
+          if(json.code!==0 || part?.code!==0 || code) {
+            const numeric=/^-?[1-9]\d{0,9}$/.test(String(code));
+            throw Object.assign(Error('QQ 接口拒绝请求（code '+(numeric?code:'未知')+'）'),{rejected:numeric});
           }
-          if(part.data?.code && part.data.code!==0) throw Error('QQ 业务返回 code '+part.data.code);
+          if(!ackOnly&&(!part.data || typeof part.data!=='object'))throw Error('QQ 接口未返回有效数据');
           return part.data || {};
         } catch(error) {
           // Never include response bodies, request arguments, or cookie values in messages.
           const known=/^(QQ |QQ请求|QQ接口|QQ业务)/.test(error.message||'');
-          throw Error((known?error.message:'QQ 网络请求失败或响应异常')+(write?'；结果未确认，请先核对 QQ，勿重复提交':''));
+          const message=known?error.message:'QQ 网络请求失败或响应异常';
+          throw Object.assign(Error(message+(write?'；结果未确认，请先核对 QQ，勿重复提交':'')),
+            {rejected:error.rejected===true,reason:message});
         } finally {
           await browser.declarativeNetRequest.updateSessionRules({removeRuleIds:[9102]}).catch(()=>{});
         }
@@ -178,13 +190,60 @@
       }
       return {songs:[await metadata.detailSong(item.mid)]};
     }
+    async function favouriteTarget(auth,body) {
+      if(!['song','album'].includes(body?.kind))throw Error('请选择专辑或单曲');
+      const item=await resolveItem(body,true);
+      if(body.kind==='album')return {
+        read:()=>albumFan(auth,body.mid,item.albumId),
+        async write(wanted){
+          const data=await rpc('music.musicasset.AlbumFavWrite',wanted?'FavAlbum':'CancelFavAlbum',{v_albumId:[item.albumId]},auth,true);
+          if(data.result!==0 || !Array.isArray(data.v_failedAlbumId) || data.v_failedAlbumId.length)throw Error('QQ 未确认专辑收藏操作');
+        }
+      };
+      const song=item.songs[0];
+      if(!validSong(song))throw Error('QQ 单曲数据无效');
+      const songId=number(song.id);
+      return {
+        async read(){
+          const data=await rpc('music.musicasset.SongFavRead','IsSongFanById',{v_songId:[songId]},auth);
+          const saved=data.m_fan?.[songId];
+          if(![true,false,0,1].includes(saved))throw Error('QQ 单曲收藏状态未返回');
+          return Boolean(saved);
+        },
+        async write(wanted){
+          // Match the web player's heart action. Regular playlist imports have a different payload.
+          await rpc('music.musicasset.PlaylistDetailWrite',wanted?'AddSonglist':'DelSonglist',{
+            dirId:201,v_songInfo:[{songId,songType:song.type}]},auth,true);
+        }
+      };
+    }
     async function favouriteState(body) {
-      const {auth,profile}=await account(body?.userId),item=await resolveItem(body,true);
-      if(body.kind==='album')return {ok:true,profile,collected:await albumFan(auth,body.mid,item.albumId)};
-      const data=await rpc('music.musicasset.SongFavRead','IsSongFanById',{v_songId:item.songs.map(s=>s.id)},auth);
-      const saved=data.m_fan?.[String(item.songs[0].id)];
-      if(typeof saved!=='boolean')throw Error('QQ 单曲收藏状态未返回');
-      return {ok:true,profile,collected:saved};
+      // A panel timeout can precede completion of a queued write. Never unlock on a pre-write read.
+      await writes;
+      const {auth,profile}=await account(body?.userId),target=await favouriteTarget(auth,body);
+      return {ok:true,profile,collected:await target.read()};
+    }
+    async function setFavourite(body,{auth,profile,start}) {
+      const wanted=body.collected;
+      if(typeof wanted!=='boolean')throw Error('请选择收藏或取消收藏');
+      const target=await favouriteTarget(auth,body);
+      const success={ok:true,collected:wanted,verified:true,profile};
+      if(await target.read()===wanted)return success;
+      await start();
+      let refusal;
+      try{await target.write(wanted);}
+      catch(error){
+        if(!error.rejected)throw error;
+        refusal=error.reason;
+      }
+      // A nonzero reply (including 80105) alone does not establish the actual state.
+      let collected;
+      try{collected=await target.read();}
+      catch(error){throw Error((refusal||'QQ 收藏已提交')+'，核对失败：'+error.message+'。请先核对收藏状态');}
+      if(collected===wanted)return success;
+      if(refusal)return {ok:false,uncertain:false,verified:true,collected,profile,requestId:body.requestId,
+        message:refusal+'，已核对，当前'+(collected?'仍为已收藏':'未收藏')+'。可在 QQ 网页查看'};
+      throw Error('QQ 收藏状态尚未同步，请先核对收藏状态');
     }
     async function followList(auth, targets) {
       const found=new Set();let total,offset=0;
@@ -287,29 +346,7 @@
           return {ok:true,verified:true,followed:after,profile};
         });
         if(path==='/favourite/status'&&post)return await favouriteState(body);
-        if(path==='/favourite/set'&&post)return await mutation(body,'favourite',async({auth,profile,start})=>{
-          if(typeof body.collected!=='boolean')throw Error('请选择收藏或取消收藏');
-          const item=await resolveItem(body,true);
-          if(body.kind==='album'){
-            const before=await albumFan(auth,body.mid,item.albumId);
-            if(before===body.collected)return {ok:true,collected:before,verified:true,profile};
-            await start();
-            const data=await rpc('music.musicasset.AlbumFavWrite',body.collected?'FavAlbum':'CancelFavAlbum',{v_albumId:[item.albumId]},auth,true);
-            if(data.result!==0 || !Array.isArray(data.v_failedAlbumId) || data.v_failedAlbumId.length)throw Error('QQ 未确认专辑收藏操作');
-            const after=await albumFan(auth,body.mid,item.albumId);if(after!==body.collected)throw Error('QQ 专辑收藏状态核对未通过');
-            return {ok:true,collected:after,verified:true,profile};
-          }
-          const song=item.songs[0];if(!validSong(song))throw Error('QQ 单曲数据无效');
-          const before=await rpc('music.musicasset.SongFavRead','IsSongFanById',{v_songId:[song.id]},auth);
-          if(typeof before.m_fan?.[song.id]!=='boolean')throw Error('QQ 单曲收藏状态未返回');
-          if(before.m_fan[song.id]===body.collected)return {ok:true,collected:body.collected,verified:true,profile};
-          await start();const data=await rpc('music.musicasset.PlaylistDetailWrite',body.collected?'AddSonglist':'DelSonglist',{
-            dirId:201,bFmtUtf8:true,v_songInfo:[{songId:song.id,songType:writeType(song.type)}]},auth,true);
-          if(data.retCode!==0)throw Error('QQ 未确认单曲红心操作');
-          const after=await rpc('music.musicasset.SongFavRead','IsSongFanById',{v_songId:[song.id]},auth);
-          if(after.m_fan?.[song.id]!==body.collected)throw Error('QQ 红心状态核对未通过');
-          return {ok:true,collected:body.collected,verified:true,profile};
-        });
+        if(path==='/favourite/set'&&post)return await mutation(body,'favourite',context=>setFavourite(body,context));
         if(path==='/playlist/create'&&post)return await mutation(body,'create',async({auth,start})=>{
           const name=String(body.name||'').trim();if(!name||name.length>120)throw Error('歌单名需为 1–120 个字符');
           if(body.confirmVisibility!==true)throw Error('请先确认新歌单使用 QQ 默认可见性');

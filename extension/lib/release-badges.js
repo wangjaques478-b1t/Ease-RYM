@@ -6,6 +6,10 @@ globalThis.NEReleaseBadges = (() => {
   let writes = Promise.resolve();
   const scope = mode => mode === 'bridge' ? 'bridge' : 'pure';
   const pageKey = (pathname, mode) => {
+    const bc = globalThis.EaseBandcamp?.route(pathname);
+    if (bc?.type === 'album') return PREFIX + scope(mode) + ':bandcamp:' + bc.sourceUrl;
+    const aoty = typeof pathname === 'string' && pathname.match(/^\/album\/([1-9]\d*)-[^/?#]+\.php$/);
+    if (aoty) return PREFIX + scope(mode) + ':aoty:album:' + aoty[1];
     if (typeof pathname !== 'string' || !/^\/release\/[^/]+\/[^/]+\/[^/]+(?:\/|$)/.test(pathname)) {
       throw new Error('不是发行详情页');
     }

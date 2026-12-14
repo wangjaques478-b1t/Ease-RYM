@@ -11,7 +11,7 @@ test('QQ login explicitly requests parent-domain and non-Secure cookie permissio
 function fixture(options={}){
   const state={user:'123',key:'test-music-key',saved:false,songs:new Set([101]),followed:new Set(),data:{},calls:[],rules:[],tabs:[],...options};
   const metadata={albumBasic:async()=>{state.albumBasicCalls=(state.albumBasicCalls||0)+1;return {id:42};},
-    album:async()=>{state.albumCalls=(state.albumCalls||0)+1;return {id:42,songs:state.albumSongs||[{id:101,type:0},{id:102,type:0}]}},detailSong:async()=>({id:102,type:0})};
+    album:async()=>{state.albumCalls=(state.albumCalls||0)+1;return {id:42,songs:state.albumSongs||[{id:101,type:0},{id:102,type:0}]}},detailSong:async()=>({id:102,type:state.songType??0})};
   const browser={runtime:{id:'fixtureextension'},permissions:{contains:async()=>!state.denied},
     storage:{local:{get:async k=>({[k]:state.data[k]}),set:async v=>Object.assign(state.data,v)}},
     cookies:{getAll:async()=>state.cookies||[{name:'uin',value:state.user,domain:'.y.qq.com',path:'/'},{name:'qm_keyst',value:state.key,domain:'.y.qq.com',path:'/'}]},
@@ -45,9 +45,13 @@ function fixture(options={}){
     else if(req.method==='CgiGetDiss')data={songlist:[...state.songs].slice(req.param.song_begin,req.param.song_begin+req.param.song_num).map(id=>({id})),total_song_num:state.songs.size};
     else if(req.method==='IsAlbumFan'){assert.equal(req.module,'music.musicasset.AlbumFavRead');assert.deepEqual(req.param.v_albumMid,['album01']);assert.equal(String(req.param.uin),'123');data={m_fan:{album01:state.saved}};}
     else if(req.method==='FavAlbum'||req.method==='CancelFavAlbum'){state.saved=req.method==='FavAlbum';if(state.failWrite)throw Error('network secret must not be returned');data={result:0,v_failedAlbumId:[]};}
-    else if(req.method==='IsSongFanById')data={m_fan:{102:state.songs.has(102)}};
+    else if(req.method==='IsSongFanById'){
+      if(state.failHeartVerify&&state.calls.some(c=>c.method==='AddSonglist'))return {ok:false,status:503};
+      data={m_fan:{102:state.songs.has(102)}};
+    }
     else if(req.method==='AddSonglist'||req.method==='DelSonglist'){
-      for(const s of req.param.v_songInfo){assert.equal(s.songType,0);if(req.method==='AddSonglist')state.songs.add(s.songId);else state.songs.delete(s.songId);}
+      if(!state.ignoreHeart)for(const s of req.param.v_songInfo){if(req.method==='AddSonglist')state.songs.add(s.songId);else state.songs.delete(s.songId);}
+      if(state.heartReply)return {ok:true,json:async()=>state.heartReply};
       if(state.failWrite)throw Error('network secret must not be returned');data={retCode:0};
     }else if(req.method==='AddPlaylist'){if(state.failWrite)throw Error('network');data={retCode:0,result:{tid:99,dirId:7}};}
     else throw Error('Unhandled '+req.method);
@@ -181,9 +185,49 @@ test('QQ uncertain writes are persisted before sending and cannot be repeated af
   assert.equal(state.calls.filter(c=>c.method==='AddSonglist').length,1);
 });
 test('QQ single-song heart uses canonical song metadata and verifies its state',async()=>{
-  const {client,state}=fixture();const r=await post(client,'/favourite/set',body({kind:'song',collected:true}));
+  const {client,state}=fixture({songType:1});const r=await post(client,'/favourite/set',body({kind:'song',collected:true}));
   assert.equal(r.ok,true);assert.equal(r.collected,true);
-  assert.equal(state.calls.find(c=>c.method==='AddSonglist').param.dirId,201);
+  assert.deepEqual(state.calls.find(c=>c.method==='AddSonglist').param,{dirId:201,v_songInfo:[{songId:102,songType:1}]});
+});
+test('QQ 80105 reads back once, distinguishes rejected from applied and never replays after restart',async()=>{
+  const spec=body({kind:'song',collected:true});
+  for(const heartReply of [{code:80105},{code:0,req_0:{code:80105}},{code:0,req_0:{code:0,data:{code:80105}}},
+    {code:0,req_0:{code:0,data:{retCode:80105}}}]){
+    for(const ignoreHeart of [true,false]){
+      const {client,state,make}=fixture({ignoreHeart,heartReply});
+      const r=await post(client,'/favourite/set',spec);
+      assert.equal(r.verified,true);assert.equal(r.collected,!ignoreHeart);assert.equal(r.ok,!ignoreHeart);
+      if(ignoreHeart){assert.equal(r.uncertain,false);assert.match(r.message,/80105.*当前未收藏/);}
+      assert.deepEqual(await post(make(),'/favourite/set',spec),r);
+      assert.equal(state.calls.filter(c=>c.method==='AddSonglist').length,1);
+      assert.equal(state.calls.filter(c=>c.method==='IsSongFanById').length,2);
+    }
+  }
+});
+test('QQ hearts with only an acknowledgement require confirmed state',async()=>{
+  for(const ignoreHeart of [true,false]){
+    const {client}=fixture({ignoreHeart,heartReply:{code:0,req_0:{code:0}}});
+    const result=await post(client,'/favourite/set',body({kind:'song',collected:true}));
+    assert.equal(result.ok,!ignoreHeart);
+    if(ignoreHeart)assert.equal(result.uncertain,true);
+  }
+});
+test('QQ an inconclusive 80105 retains the lock and allows read-only recovery',async()=>{
+  const {client,state,make}=fixture({heartReply:{code:0,req_0:{code:80105}},failHeartVerify:true});
+  const spec=body({kind:'song',collected:true});
+  const r=await post(client,'/favourite/set',spec);
+  assert.equal(r.ok,false);assert.equal(r.uncertain,true);assert.match(r.message,/80105.*核对失败.*503/);
+  state.failHeartVerify=false;
+  assert.deepEqual(await post(make(),'/favourite/set',spec),r);
+  assert.equal((await post(client,'/favourite/status',spec)).collected,true);
+  assert.equal(state.calls.filter(c=>c.method==='AddSonglist').length,1);
+});
+test('QQ manual heart verification waits for a queued write, including a lost reply',async()=>{
+  const {client,state}=fixture({failWrite:true}),spec=body({kind:'song',collected:true});
+  const [write,read]=await Promise.all([post(client,'/favourite/set',spec),post(client,'/favourite/status',spec)]);
+  assert.equal(write.uncertain,true);assert.equal(read.collected,true);
+  assert.doesNotMatch(write.message,/secret/);
+  assert.equal(state.calls.filter(c=>c.method==='AddSonglist').length,1);
 });
 test('QQ playlist creation requires visibility confirmation and cannot be replayed',async()=>{
   const {client,state}=fixture();let r=await post(client,'/playlist/create',body({name:'New'}));

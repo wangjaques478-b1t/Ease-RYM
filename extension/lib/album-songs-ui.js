@@ -11,6 +11,8 @@
       ? { ...hit.result, ok: true, found: true, cached: true } : null; });
   }
   function releaseUrl(value) {
+    const page = globalThis.EaseAOTY?.route(value);
+    if (page?.type === 'album') return page.sourceUrl;
     try { const u = new URL(value); if (u.protocol === 'https:' && !u.username && !u.password && !u.port
       && /(^|\.)(rateyourmusic|sonemic)\.com$/.test(u.hostname) && /^\/release\/[^/]+\/[^/]+\/[^/]+\/?$/.test(u.pathname)) return u.origin + u.pathname; } catch (_) {}
     return '';

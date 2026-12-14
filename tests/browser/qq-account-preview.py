@@ -44,8 +44,22 @@ with TemporaryDirectory(prefix='ease-qq-account-') as temp, sync_playwright() as
         else if(q.method==='CgiGetDiss'){const songs=s.sets[q.param.dirid];data={songlist:songs.map(song),total_song_num:songs.length};}
         else if(q.method==='IsAlbumFan'){if(String(q.param.uin)!=='123'||q.param.v_albumMid[0]!=='album01')throw Error('IsAlbumFan used the wrong account or album');data={m_fan:{album01:s.saved}};}
         else if(q.method==='FavAlbum'||q.method==='CancelFavAlbum'){s.saved=q.method==='FavAlbum';s.writes.push(q);data={result:0,v_failedAlbumId:[]};}
-        else if(q.method==='IsSongFanById')data={m_fan:Object.fromEntries(q.param.v_songId.map(id=>[id,s.sets[201].includes(id)]))};
-        else if(q.method==='AddSonglist'||q.method==='DelSonglist'){s.writes.push(q);const target=s.sets[q.param.dirId];for(const info of q.param.v_songInfo){if(q.method==='AddSonglist'&&!target.includes(info.songId))target.push(info.songId);else if(q.method==='DelSonglist')target.splice(target.indexOf(info.songId),1);}data={retCode:0};}
+        else if(q.method==='IsSongFanById'){
+          if(s.blockVerify)return new Response('',{status:503});
+          data={m_fan:Object.fromEntries(q.param.v_songId.map(id=>[id,s.sets[201].includes(id)]))};
+        }
+        else if(q.method==='AddSonglist'||q.method==='DelSonglist'){
+          s.writes.push(q);const target=s.sets[q.param.dirId];
+          if(s.heartMode!=='refused')for(const info of q.param.v_songInfo){
+            if(q.method==='AddSonglist'&&!target.includes(info.songId))target.push(info.songId);
+            else if(q.method==='DelSonglist')target.splice(target.indexOf(info.songId),1);
+          }
+          if(q.param.dirId===201&&s.heartMode){
+            s.blockVerify=s.heartMode==='unknown';
+            return Response.json({code:0,req_0:{code:80105}});
+          }
+          data={retCode:0};
+        }
         else if(q.method==='AddPlaylist'){s.writes.push(q);s.created=true;data={retCode:0,result:{tid:100,dirId:8,dirName:'New QQ List'}};}
         else if(q.method==='DoSearchForQQMusicDesktop'){const kind=q.param.search_type===2?'album':q.param.search_type===1?'singer':'song';data={body:{[kind]:{list:kind==='album'?[{albumID:42,albumMID:'album01',albumName:'Test Album',singerName:'Artist'}]:kind==='singer'?[{singerID:5,singerMID:'artist01',singerName:'Los Jaivas'}]:[song(q.param.query.startsWith('First')?101:102)]}}};}
         else if(q.method==='GetHotCommentList'||q.method==='GetNewCommentList'){
@@ -108,6 +122,33 @@ with TemporaryDirectory(prefix='ease-qq-account-') as temp, sync_playwright() as
     page.get_by_role('button',name='创建新歌单',exact=True).click()
     expect(page.get_by_text('已创建并核对歌单：New QQ List',exact=True)).to_be_visible(timeout=15000)
     page.screenshot(path=str(root/'dist/qq-account-preview.png'))
+    page.get_by_role('button',name='← 返回',exact=True).click()
+    page.get_by_role('tab',name='单曲',exact=True).click()
+    expect(row.locator('.name')).to_have_text('Second')
+    empty=row.get_by_role('button',name='♡ 收藏',exact=True)
+    saved=row.get_by_role('button',name='✓ 已收藏',exact=True)
+    before=sw.evaluate("fixture.heartMode='refused';fixture.writes.length")
+    empty.click()
+    expect(row.locator('.favourite-error')).to_contain_text('80105',timeout=10000)
+    expect(row.locator('.favourite-error')).to_contain_text('当前未收藏')
+    expect(empty).to_be_enabled()
+    sw.evaluate("fixture.heartMode='applied'")
+    empty.click()
+    expect(saved).to_be_enabled(timeout=10000)
+    expect(row.locator('.favourite-error')).to_have_count(0)
+    sw.evaluate("fixture.heartMode='unknown'")
+    saved.click()
+    check=row.get_by_role('button',name='核对收藏状态',exact=True)
+    expect(check).to_be_visible(timeout=10000)
+    expect(saved).to_be_disabled()
+    check.click()
+    expect(check).to_be_enabled(timeout=10000)
+    expect(saved).to_be_disabled()
+    sw.evaluate("fixture.blockVerify=false;fixture.heartMode=''")
+    check.click()
+    expect(empty).to_be_enabled(timeout=10000)
+    expect(check).to_have_count(0)
+    assert sw.evaluate('fixture.writes.length')==before+3
     # RYM list uses the existing parser and matching preview, then the same protected batch writer.
     page.goto(list_url,wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
     page.get_by_role('button',name='生成歌曲清单',exact=True).click()
@@ -150,5 +191,5 @@ with TemporaryDirectory(prefix='ease-qq-account-') as temp, sync_playwright() as
     expect(popup.locator('#qq-account-status')).to_contain_text('QQ Test User',timeout=10000)
     assert 'fixture-only-never-real' not in popup.locator('body').inner_text()
     assert not errors,errors
-    print(json.dumps({'mocked_account_ui':'passed','album_favourite':True,'playlist_add':True,'playlist_create':True,'rym_list_batch':True,'comments_pagination_retry_refresh_text_safety':True,'follow_unfollow_and_unknown_verification':True,'errors':errors}))
+    print(json.dumps({'mocked_account_ui':'passed','album_favourite':True,'song_80105_readback_and_lock':True,'playlist_add':True,'playlist_create':True,'rym_list_batch':True,'comments_pagination_retry_refresh_text_safety':True,'follow_unfollow_and_unknown_verification':True,'errors':errors}))
     ctx.close()

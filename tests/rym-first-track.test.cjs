@@ -17,7 +17,9 @@ function fixture(options={}){
   let time=100000,live=true;
   const data={},pages=[],external=[];
   const album={...entry,url:new URL(new URL(entry.url).pathname,base).href};
-  const store={get:async key=>structuredClone({[key]:data[key]}),set:async value=>Object.assign(data,structuredClone(value))};
+  const store={get:async key=>Array.isArray(key)
+      ?Object.fromEntries(key.map(k=>[k,structuredClone(data[k])]))
+      :structuredClone({[key]:data[key]}),set:async value=>Object.assign(data,structuredClone(value))};
   const make=()=>RYM.create({base,storage:store,now:()=>time,sleep:async ms=>{time+=ms;},active:()=>live,
     fetchPage:async url=>{pages.push({url,time});return options.fetch?options.fetch(url):documentFixture();},
     external:async item=>{external.push(item);return options.external?options.external(item):{ok:false,message:'iTunes HTTP 503'};}});
@@ -60,32 +62,6 @@ test('a missing tracklist falls back while retaining both source errors if fallb
     external:()=>({ok:true,found:true,title:'Fallback Intro',artist:'Singer',provider:'Spotify'})});
   assert.equal((await good.service.resolve(good.album)).provider,'Spotify');
 });
-test('RYM challenge stops queued page reads; fallback remains independent and closed panels stop work',async()=>{
-  const h=fixture({fetch:()=>({title:'Just a moment',querySelector:()=>null}),
-    external:()=>({ok:true,found:true,title:'Intro',artist:'Artist',provider:'iTunes'})});
-  await Promise.all([h.service.resolve(h.album),h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','second')})]);
-  assert.equal(h.pages.length,1);assert.equal(h.external.length,2);
-  await h.make().resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','third')});assert.equal(h.pages.length,1);
-  h.close();await assert.rejects(h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','fourth')}),/关闭/);
-  assert.equal(h.external.length,3);
-});
-test('concurrent different albums are paced and distinct versions do not share a result',async()=>{
-  const h=fixture();
-  await Promise.all([h.service.resolve(h.album),h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','aesthetically-speaking-deluxe')})]);
-  assert.equal(h.pages.length,2);assert.ok(h.pages[1].time-h.pages[0].time>=350);
-  assert.ok(h.pages[1].time-h.pages[0].time<1500,'healthy reads must not wait the conservative gap');
-});
-// 站点一旦挑战或限流，整批退回保守间隔，而不是继续用快节奏撞。
-test('a rejected read escalates the rest of the batch to the conservative gap',async()=>{
-  let first=true;
-  const h=fixture({fetch:()=>{ if(first){first=false;throw Object.assign(new Error('读取 RYM 页面失败（HTTP 403）'),{status:403});}
-    return documentFixture(); }});
-  await assert.rejects(h.service.resolve(h.album),/403/);
-  h.advance(60001);
-  await Promise.all([h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','b1')}),
-    h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','c1')})]);
-  assert.equal(h.pages.length,3);assert.ok(h.pages[2].time-h.pages[1].time>=1500);
-});
 // 标记层面兜底：类名变化时仍靠 tr 行、序号单元格、/song/ 与 /artist/ 链接定位。
 const structuralRow=(number,title,artist)=>({
   querySelector:selector=>selector==='a[href*="/song/"]'&&title?{textContent:title}:null,
@@ -102,34 +78,36 @@ test('an unnumbered leading row never stands in for a later numbered track',()=>
   assert.throws(()=>RYM.parse(doc,entry,entry.url),/不是从首曲开始（2\.）/);
 });
 
-test('slow RYM responses overlap up to three in flight, preserve start spacing, and release slots',async()=>{
-  const finishes=[];let active=0,peak=0;
-  const h=fixture({fetch:()=>new Promise(resolve=>{active++;peak=Math.max(peak,active);finishes.push(()=>{active--;resolve(documentFixture());});})});
-  const pending=Promise.all(Array.from({length:6},(_,i)=>h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','parallel-'+i)})));
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(h.pages.length,3);assert.equal(active,3);
-  finishes[1]();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.pages.length,4);
-  const done=new Set([1]);
-  while(done.size<6){
-    for(let i=0;i<finishes.length;i++)if(!done.has(i)){done.add(i);finishes[i]();}
-    await new Promise(resolve=>setImmediate(resolve));
-  }
-  await pending;assert.equal(peak,3);assert.equal(active,0);
-  for(let i=1;i<h.pages.length;i++)assert.ok(h.pages[i].time-h.pages[i-1].time>=350);
-});
-
-test('a fetch failure retains batch pause after fallback has no result, instead of classifying each queued album as missing',async()=>{
-  const h=fixture({fetch:()=>{throw new TypeError('Failed to fetch');},external:()=>({ok:true,found:false,reason:'iTunes 未返回首曲'})});
-  const results=await Promise.allSettled(Array.from({length:6},(_,i)=>h.service.resolve({...h.album,url:h.album.url.replace('aesthetically-speaking','blocked-'+i)})));
-  assert.ok(results.every(x=>x.status==='rejected'&&x.reason.batchPaused===true));
-  assert.ok(h.pages.length<=3);assert.match(results[0].reason.message,/Failed to fetch.*iTunes/);
-});
-
 test('a normally displayed release can populate the shared cache without refetching the page',async()=>{
   const h=fixture();const store={set:async values=>Object.assign(h.data,values)};
   await RYM.remember(documentFixture('1','Known Intro','Actual Singer'),h.album,h.album.url,store);
   const result=await h.service.resolve(h.album);
   assert.equal(result.title,'Known Intro');assert.equal(result.artist,'Actual Singer');assert.equal(h.pages.length,0);assert.equal(h.external.length,0);
+});
+
+test('release keys reject other origins and song links before any request',()=>{
+  const h=fixture();
+  assert.equal(h.service.keyOf(h.album),h.album.url);
+  for(const url of ['https://evil.test/release/album/a/b/','https://rateyourmusic.com/song/a/b/']){
+    assert.equal(h.service.keyOf({...entry,url}),null);
+  }
+});
+
+test('cachedMany ignores title and artist legacy entries for conflicting releases',async()=>{
+  const h=fixture();
+  h.data['ne_album_metadata_v1:'+JSON.stringify([entry.title.toLowerCase(),entry.artist.toLowerCase()])]={
+    expires:200000,result:{title:'Legacy Intro',artist:'Legacy Artist',provider:'iTunes'}};
+  const [normal,skipped]=await h.service.cachedMany([h.album,{...h.album,skipLegacyCache:true}]);
+  assert.equal(normal.title,'Legacy Intro');assert.equal(normal.artist,'Legacy Artist');
+  assert.equal(normal.provider,'iTunes');assert.equal(normal.cached,true);assert.equal(skipped,null);
+});
+
+test('legacy cache without a provider is labelled instead of being reported as a site verification',async()=>{
+  const h=fixture();
+  h.data['ne_album_metadata_v1:'+JSON.stringify([entry.title.toLowerCase(),entry.artist.toLowerCase()])]={
+    expires:200000,result:{title:'Old Intro',artist:'Old Artist'}};
+  const [hit]=await h.service.cachedMany([h.album]);
+  assert.equal(hit.provider,'旧缓存（来源未记录）');
 });
 
 test('cachedMany loads saved songs in one storage read even when early albums have no cache',async()=>{
@@ -141,3 +119,5 @@ test('cachedMany loads saved songs in one storage read even when early albums ha
   const saved=await service.cachedMany(entries);assert.equal(reads,1);assert.equal(saved.filter(Boolean).length,73);assert.equal(saved[0],null);
 });
 
+
+// 模拟两个标签页：各自独立加载模块（各自的 queue.until），共享 storage 与 Web Locks。

@@ -22,17 +22,19 @@ function fixture(options = {}) {
   const config = {
     copyText: options.copyText, downloadText: options.downloadText,
     doc: doc(options.page || { entries: [entry('First')], next: null }), url: source + '?_wl_challenge_response=secret',
-    model: { ...Model, parse: value => value.data }, active: () => true, render() {},
+    model: { ...Model, lookupConcurrency:undefined, lookupConcurrencyOptions:undefined, ...options.model, parse: value => value.data }, active: () => true, render() {},
     login: () => ({ loggedIn: options.loggedIn !== false, profile: { userId: 7 } }),
     scope: async () => 'pure', storage: { get: async key => ({ [key]: data[key] }), set: async value => Object.assign(data, value) },
     fetchPage: async url => { fetched.push(url); if (options.fetch) return options.fetch(url); return doc({ entries: [entry('Second')], next: null }); },
     el: (tag, props, children) => ({ tag, props: props || {}, children: children ? (Array.isArray(children) ? children : [children]) : [],
       appendChild(node) { this.children.push(node); } }),
-    lookupAlbum: async entry => {
+    albumKey: options.albumKey,
+    cachedAlbums: options.cachedAlbums,
+    lookupAlbum: options.lookupAlbum || (async entry => {
       calls.push({ path: entry.url || '/release/album/artist/fixture/', entry });
       if (options.resolveAlbum) return options.resolveAlbum(entry);
       return { ok: true, found: false, reason: '外部曲库未找到可用首曲' };
-    },
+    }),
     bridge: async (path, args) => {
       calls.push({ path, args });
       if (path === '/playlist/migrate/submit') return migration.submit(args.body);
@@ -43,6 +45,39 @@ function fixture(options = {}) {
   };
   return { view: UI.create(config), calls, fetched, data, external, restore: () => UI.create(config) };
 }
+
+test('AOTY selectable concurrency overlaps reads, cannot change mid-run, and preserves out-of-order duplicate rows', async () => {
+  const model={site:'AOTY',currentPageOnly:true,lookupConcurrency:8,lookupConcurrencyOptions:[1,4,8,16]};
+  const rows=Array.from({length:20},(_,i)=>({type:'album',position:i+1,title:'Album '+i,artist:'Artist',url:source+'album-'+i}));
+  rows.push({...rows[2],position:21});
+  const waiting=[],started=[];
+  const h=fixture({model,page:{entries:rows},albumKey:e=>e.url,
+    resolveAlbum:e=>new Promise(resolve=>{started.push(e);waiting.push(()=>resolve({ok:true,found:true,title:'Intro '+e.title,artist:'Artist'}))})});
+  assert.equal(h.view.state.lookupConcurrency,8);
+  h.view.setLookupConcurrency(99);assert.equal(h.view.state.lookupConcurrency,8);
+  h.view.setLookupConcurrency(16);assert.equal(h.view.state.lookupConcurrency,16);
+  const task=h.view.generateMigration();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(started.length,16);
+  h.view.setLookupConcurrency(1);assert.equal(h.view.state.lookupConcurrency,16);
+  while(waiting.length){waiting.pop()();await new Promise(resolve=>setImmediate(resolve))}
+  await task;const m=h.view.state.migration;
+  assert.equal(started.length,20);assert.equal(m.ready,true);assert.equal(m.resolving,21);
+  assert.equal(m.text,rows.map(e=>'Intro '+e.title+' - Artist').join('\n'));
+  h.view.setLookupConcurrency(1);assert.equal(h.view.state.lookupConcurrency,1);
+});
+
+test('RYM default 16-way list scheduling overlaps releases and preserves original order',async()=>{
+  const rows=Array.from({length:32},(_,i)=>({type:'album',title:'Album '+i,artist:'Artist',position:i+1,url:source+'release-'+i}));
+  const waiting=[];let requests=0;
+  const h=fixture({model:Model,page:{entries:rows},albumKey:e=>e.url,
+    resolveAlbum:e=>new Promise(resolve=>{requests++;waiting.push(()=>resolve({ok:true,found:true,title:e.title+' Intro',artist:e.artist}))})});
+  assert.equal(h.view.state.lookupConcurrency,16);
+  const task=h.view.generateMigration();await new Promise(resolve=>setImmediate(resolve));assert.equal(requests,16);
+  while(waiting.length){waiting.pop()();await new Promise(resolve=>setImmediate(resolve))}
+  await task;assert.equal(requests,32);assert.equal(h.view.state.migration.ready,true);
+  assert.equal(h.view.state.migration.text,rows.map(e=>e.title+' Intro - Artist').join('\n'));
+});
 
 test('text migration reads every page without login, searches, or mutation of existing matching progress', async () => {
   const h = fixture({ loggedIn: false, page: { entries: [entry('First')], next: source + '2/' } });
@@ -271,6 +306,223 @@ test('an uncertain direct migration cannot be resubmitted, including after refre
   await h.view.queryMigration(); assert.equal(h.external.length, 1);
   const restored = h.restore(); await restored.restore(); assert.equal(restored.state.migration.job.status, 'uncertain');
   assert.equal(h.external.length, 1);
+});
+
+const albumEntry = (title, slug, artist = 'Artist', position = 1) =>
+  ({ type: 'album', title, artist, position, url: 'https://rateyourmusic.com/release/album/artist/' + slug + '/' });
+const releasePath = entry => new URL(entry.url).pathname;
+
+test('batch cache backfill fills every row, requests each release once, and preserves duplicates', async () => {
+  const rows = Array.from({ length: 92 }, (_, i) => albumEntry('Album ' + i, 'slug-' + i, 'Artist', i + 1));
+  for (let i = 0; i < 8; i++) rows.push(albumEntry('Album ' + i, 'slug-' + i, 'Artist', 93 + i));
+  const cached = new Map();
+  for (let i = 0; i < 70; i++) cached.set(releasePath(rows[i]), 'Intro Album ' + i);
+  const lookups = []; let cacheReads = 0;
+  const h = fixture({ page: { entries: rows, next: null }, albumKey: releasePath,
+    cachedAlbums: async entries => {
+      cacheReads++;
+      return entries.map(entry => {
+        const title = cached.get(releasePath(entry));
+        return title ? { ok: true, found: true, cached: true, title, artist: 'Cached Artist', album: entry.title, provider: 'RYM' } : null;
+      });
+    },
+    resolveAlbum: entry => {
+      lookups.push(entry.title);
+      return { ok: true, found: true, title: 'Intro ' + entry.title, artist: 'Fetched', album: entry.title, provider: 'RYM' };
+    } });
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.equal(cacheReads, 1);
+  assert.equal(lookups.length, 22);
+  assert.equal(new Set(lookups).size, 22);
+  assert.equal(output.albumTotal, 100);
+  assert.equal(output.releaseTotal, 92);
+  assert.equal(output.cachedTotal, 70);
+  assert.equal(output.pendingTotal, 0);
+  assert.equal(output.resolving, 100);
+  assert.equal(output.ready, true);
+  assert.equal(output.text.split('\n').length, 100);
+  assert.equal(output.text.split('\n')[0], 'Intro Album 0 - Cached Artist');
+  assert.equal(output.text.split('\n')[92], 'Intro Album 0 - Cached Artist');
+  assert.equal(output.text.split('\n')[70], 'Intro Album 70 - Fetched');
+  assert.equal(output.converted.length, 100);
+});
+
+test('an invalid release key is listed separately and never sent to the network', async () => {
+  const good = albumEntry('Good', 'good');
+  const bad = { ...albumEntry('Bad', 'bad'), url: 'https://other.example/release/album/x/y/' };
+  const h = fixture({ page: { entries: [good, bad], next: null },
+    albumKey: entry => entry.url.startsWith('https://rateyourmusic.com/') ? releasePath(entry) : null,
+    cachedAlbums: async entries => entries.map(() => null),
+    resolveAlbum: () => ({ ok: true, found: true, title: 'Intro', artist: 'Artist', provider: 'RYM' }) });
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.equal(h.calls.length, 1);
+  assert.equal(output.failures.length, 1);
+  assert.match(output.failures[0].message, /地址无效/);
+  assert.equal(output.ready, false);
+  assert.equal(output.text, '');
+});
+
+test('same artist and title on different releases skip legacy title/artist caches', async () => {
+  const entries = [albumEntry('Same', 'one'), albumEntry('Same', 'two'), albumEntry('Other', 'three')];
+  let cachedArg, lookupArg;
+  const h = fixture({ page: { entries, next: null }, albumKey: releasePath,
+    cachedAlbums: async list => { cachedArg = list; return list.map(() => null); },
+    resolveAlbum: entry => { lookupArg = entry;
+      return { ok: true, found: true, title: 'Intro', artist: 'Artist', provider: 'RYM' }; } });
+  await h.view.generateMigration();
+  assert.deepEqual(cachedArg.map(entry => Boolean(entry.skipLegacyCache)), [true, true, false]);
+  assert.equal(Boolean(lookupArg.skipLegacyCache), false);
+  assert.equal(h.view.state.migration.ready, true);
+});
+
+test('a paused batch keeps every cached row, marks untried rows separately, and continues once', async () => {
+  const rows = Array.from({ length: 10 }, (_, i) => albumEntry('Album ' + i, 'slug-' + i));
+  let paused = true, attempts = 0;
+  const h = fixture({ page: { entries: rows, next: null }, albumKey: releasePath,
+    cachedAlbums: async list => list.map(entry => releasePath(entry) === '/release/album/artist/slug-0/' ? null
+      : { ok: true, found: true, cached: true, title: 'Cached ' + entry.title, artist: 'Artist', provider: 'RYM' }),
+    resolveAlbum: entry => {
+      attempts++;
+      if (paused) return Promise.reject(Object.assign(new Error('HTTP 403'), { batchPaused: true, url: entry.url }));
+      return { ok: true, found: true, title: 'Fetched ' + entry.title, artist: 'Artist', provider: 'RYM' };
+    } });
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.equal(output.converted.length, 9);
+  assert.equal(output.failures.length, 0);
+  assert.equal(output.blocked.message, 'HTTP 403');
+  assert.equal(output.ready, false);
+  assert.equal(output.text, '');
+  assert.equal(output.releaseTotal, 10);
+  assert.equal(output.cachedTotal, 9);
+  assert.equal(output.pendingTotal, 1);
+  paused = false;
+  await Promise.all([h.view.continueRun(), h.view.continueRun()]);
+  assert.equal(attempts, 2);
+  assert.equal(output.ready, true);
+  assert.equal(output.count, 10);
+  assert.equal(output.pendingTotal, 0);
+});
+
+test('continuing after a pause does not erase single failures, and retry only clears them when they succeed', async () => {
+  const rows = [albumEntry('Fails', 'fails'), albumEntry('Pauses', 'pauses')];
+  let paused = true, fails = true; const attempted = [];
+  const h = fixture({ page: { entries: rows, next: null }, albumKey: releasePath,
+    cachedAlbums: async list => list.map(() => null),
+    resolveAlbum: entry => {
+      attempted.push(entry.title);
+      if (entry.title === 'Fails' && fails) return Promise.reject(new Error('曲目表缺失'));
+      if (paused) return Promise.reject(Object.assign(new Error('HTTP 429'), { batchPaused: true, url: entry.url }));
+      return { ok: true, found: true, title: 'Intro', artist: 'Artist', provider: 'RYM' };
+    } });
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.equal(output.failures.length, 1);
+  assert.equal(output.blocked.message, 'HTTP 429');
+  paused = false;
+  await h.view.continueRun();
+  assert.equal(attempted.length, 3);
+  assert.equal(attempted.filter(title => title === 'Fails').length, 1);
+  assert.equal(attempted.filter(title => title === 'Pauses').length, 2);
+  assert.equal(output.failures.length, 1);
+  assert.equal(output.failures[0].title, 'Fails');
+  assert.equal(output.ready, false);
+  assert.match(output.error, /1 张首曲查询失败/);
+  fails = false;
+  await h.view.retryFailed();
+  assert.equal(output.failures.length, 0);
+  assert.equal(output.ready, true);
+  assert.equal(output.text, 'Intro - Artist\nIntro - Artist');
+});
+
+// A 单张失败、B 触发整批暂停、C 尚未尝试。同步抛出来模拟读者在暂停后不再启动排队项。
+function pauseScenario() {
+  const attempts = [], condition = { paused: true, fails: true };
+  const h = fixture({ page: { entries: [entry('A', 'album'), entry('B', 'album'), entry('C', 'album')], next: null },
+    copyText: async () => { attempts.push('copy'); },
+    lookupAlbum: item => {
+      attempts.push(item.title);
+      if (item.title === 'A' && condition.fails) throw new Error('曲目表缺失');
+      if (condition.paused && item.title === 'B') throw Object.assign(new Error('HTTP 403'), { batchPaused: true, url: item.url || item.title });
+      return Promise.resolve({ ok: true, found: true, title: item.title + ' Intro', artist: 'Artist', provider: 'RYM' });
+    } });
+  return { h, attempts, condition };
+}
+
+test('retrying the failed album first keeps the paused batch and pending count, then continuing finishes all three in order', async () => {
+  const { h, attempts, condition } = pauseScenario();
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.deepEqual(attempts, ['A', 'B']);
+  assert.equal(output.failures.length, 1);
+  assert.equal(output.blocked.message, 'HTTP 403');
+  assert.equal(output.pendingTotal, 2);
+  assert.equal(output.ready, false); assert.equal(output.text, '');
+
+  condition.fails = false;
+  await h.view.retryFailed();
+  assert.equal(output.failures.length, 0);
+  assert.equal(output.blocked.message, 'HTTP 403');
+  assert.equal(output.pendingTotal, 2);
+  assert.equal(output.ready, false); assert.equal(output.text, '');
+  output.accepted = true;
+  await h.view.copyMigration(); await h.view.submitMigration();
+  assert.equal(attempts.filter(item => item === 'copy').length, 0);
+  assert.equal(h.external.length, 0);
+
+  condition.paused = false;
+  await h.view.continueRun();
+  assert.deepEqual(attempts.filter(item => item !== 'copy'), ['A', 'B', 'A', 'B', 'C']);
+  assert.equal(attempts.filter(item => item === 'C').length, 1);
+  assert.equal(output.blocked, null);
+  assert.equal(output.pendingTotal, 0);
+  assert.equal(output.count, 3);
+  assert.equal(output.text, 'A Intro - Artist\nB Intro - Artist\nC Intro - Artist');
+  assert.equal(output.ready, true);
+});
+
+test('continuing first and then retrying the failure also completes without re-querying converted albums', async () => {
+  const { h, attempts, condition } = pauseScenario();
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  assert.deepEqual(attempts, ['A', 'B']);
+
+  condition.paused = false;
+  await h.view.continueRun();
+  assert.deepEqual(attempts, ['A', 'B', 'B', 'C']);
+  assert.equal(output.failures.length, 1);
+  assert.equal(output.ready, false);
+  assert.match(output.error, /1 张首曲查询失败/);
+
+  condition.fails = false;
+  await h.view.retryFailed();
+  assert.deepEqual(attempts, ['A', 'B', 'B', 'C', 'A']);
+  assert.equal(output.failures.length, 0);
+  assert.equal(output.count, 3);
+  assert.equal(output.text, 'A Intro - Artist\nB Intro - Artist\nC Intro - Artist');
+  assert.equal(output.ready, true);
+});
+
+test('excluding the failed album keeps the pause and still lets the remaining albums continue', async () => {
+  const { h, attempts, condition } = pauseScenario();
+  await h.view.generateMigration();
+  const output = h.view.state.migration;
+  h.view.excludeFailure(0);
+  assert.equal(output.failures.length, 0);
+  assert.equal(output.ready, false);
+  assert.equal(output.blocked.message, 'HTTP 403');
+  assert.match(output.error, /暂停|待查/);
+
+  condition.paused = false;
+  await h.view.continueRun();
+  assert.deepEqual(attempts, ['A', 'B', 'B', 'C']);
+  assert.equal(output.ready, true);
+  assert.equal(output.count, 2);
+  assert.equal(output.text, 'B Intro - Artist\nC Intro - Artist');
+  assert.deepEqual(output.excluded.map(item => item.title), ['A']);
+  assert.equal(output.excluded.length, 1);
 });
 
 test('a direct migration rejected by NetEase can be explicitly resubmitted with a new token', async () => {

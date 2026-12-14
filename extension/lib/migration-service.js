@@ -71,11 +71,18 @@
         throw new Error('请核对歌单名、歌曲清单并确认网易云默认可见性（最多 1000 行、20 万字）');
       }
       const source = new URL(body.source);
-      if (source.protocol !== 'https:' || !/(^|\.)(rateyourmusic\.com|sonemic\.com)$/.test(source.hostname)
+      const aoty = globalThis.EaseAOTY || (typeof require === 'function' && require('./aoty.js'));
+      const aotySource = aoty && aoty.route(source.href);
+      const isAotyList = Boolean(aotySource?.kind);
+      const bc = globalThis.EaseBandcamp || (typeof require === 'function' && require('./bandcamp.js'));
+      const bandcamp = bc?.route(source.href);
+      const isBandcampList = ['album','list'].includes(bandcamp?.type) && bandcamp.sourceUrl === source.href;
+      if (!isAotyList && !isBandcampList && (source.protocol !== 'https:' || !/(^|\.)(rateyourmusic\.com|sonemic\.com)$/.test(source.hostname)
         || source.username || source.password
         || !(/^\/list\/[^/]+\/[^/]+\/?$/.test(source.pathname)
-          || /^\/collection\/[^/]+\/(?:rym|r0\.5-5\.0)(?:,ss\.[a-z]+)?\/?$/.test(source.pathname))) throw new Error('无效的来源 list 或评分 Collection');
-      source.search = ''; source.hash = '';
+          || /^\/collection\/[^/]+\/(?:rym|r0\.5-5\.0)(?:,ss\.[a-z]+)?\/?$/.test(source.pathname)))) throw new Error('无效的来源 list 或评分 Collection');
+      source.search = isAotyList ? new URL(aotySource.sourceUrl).search : '';
+      source.hash = '';
       const userId = await user(body.userId), name = body.name.trim(), text = body.text.trim();
       const spec = JSON.stringify([userId, name, source.href, text]);
       return lock(body.requestId, async () => {

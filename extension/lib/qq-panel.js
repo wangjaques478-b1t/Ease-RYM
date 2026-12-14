@@ -52,13 +52,19 @@
     }
     const header = node('div', '', 'head'), dot = node('span', '', 'dot'), accountLine = node('span', '检测账号中…', 'who');
     accountLine.setAttribute('role', 'status');
-    const refresh = button('↻', async () => { if (refresh.disabled) return; refresh.disabled = true; await refreshAccount(); if (alive() && ctx.type !== 'list') await search(); if (alive()) refresh.disabled = false; }, 'iconbtn');
+    const refresh = button('↻', async () => {
+      if (refresh.disabled) return;
+      refresh.disabled = true;
+      try { await Promise.all([refreshAccount(), ctx.type !== 'list' && search()]); }
+      finally { if (alive()) refresh.disabled = false; }
+    }, 'iconbtn');
     refresh.title = '刷新'; refresh.setAttribute('aria-label', '刷新');
     const dismiss = button('✕', close, 'iconbtn'); dismiss.title = '关闭'; dismiss.setAttribute('aria-label', '关闭');
     header.append(dot, node('span', ctx.type === 'artist' ? 'Ease RYM · 艺人' : 'Ease RYM', 'head-title'), accountLine, node('span', '', 'grow'), refresh, dismiss); panel.appendChild(header);
     const form = node('form', '', 'searchbar'), input = node('input'); input.type = 'text'; input.setAttribute('aria-label', 'QQ 音乐搜索词'); input.maxLength = 200;
     input.value = ctx.type === 'artist' ? ctx.name || ctx.title || '' : [ctx.title, ctx.artist].filter(Boolean).join(' ');
     const submit = node('button', '搜索', 'primary'); submit.type = 'submit'; form.append(input, submit); panel.appendChild(form);
+    if (ctx.site === 'aoty' && EaseAOTY.summary(ctx)) panel.appendChild(node('div', EaseAOTY.summary(ctx), 'rating-note'));
     if (options.ratingNote) panel.appendChild(node('div', options.ratingNote, 'rating-note'));
     const tabs = node('div', '', 'tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '搜索类型'); panel.appendChild(tabs);
     const body = node('div', '', 'body'); body.setAttribute('aria-live', 'polite'); panel.appendChild(body);
@@ -68,6 +74,8 @@
     let profile = null, accountEpoch = 0, pickerState = null, ratingView = null, items = [], expanded = null, commentExpanded = null, listRender;
     const commentStates=new Map(), followStates=new Map(), fanCounts=new Map();
     const saved = new Map(), favouriteBusy = new Set(), favouriteErrors = new Map(), albumDetails = new Map();
+    const uncertainFavourites = new Set();
+    let checkingAccount;
     let kind = ctx.type === 'song' ? 'song' : ctx.type === 'artist' ? 'artist' : 'album', epoch = 0;
     const buttons = new Map();
     tabs.hidden = ctx.type !== 'album';
@@ -82,7 +90,7 @@
       const timer = setTimeout(() => done({ok:false,uncertain:mutation,message:mutation ? '操作结果未确认，请先在 QQ 官网核对，勿重复提交' : 'QQ 请求超时，请重试'}), 20000);
       try { chrome.runtime.sendMessage({type:'qqApi',path,options}, result => done(chrome.runtime.lastError
         ? {ok:false,uncertain:mutation,message:'扩展后台无响应，请重新加载扩展'} : result || {ok:false,uncertain:mutation,message:'QQ 响应为空，请核对后重试'})); }
-      catch (_) { done({ok:false,uncertain:mutation,message:'扩展已更新，请刷新 RYM 页面'}); }
+      catch (_) { done({ok:false,uncertain:mutation,message:'扩展已更新，请刷新当前页面'}); }
     });
     const post = (path, body) => call(path, {method:'POST',body});
     function toast(message) {
@@ -100,12 +108,15 @@
         : (profile ? '点击扩展图标管理 QQ 账号' : '收藏和加入歌单需要先连接 QQ 账号');
       if(version)hint.textContent+=' · v'+version;
     }
-    async function refreshAccount() {
+    function refreshAccount() {
+      return checkingAccount ||= readAccount().finally(() => { checkingAccount = null; });
+    }
+    async function readAccount() {
       const token = ++accountEpoch, r = await call('/login/status');
       if (!alive() || token !== accountEpoch) return;
       const next = r.loggedIn ? r.profile : null;
       if (next?.userId !== profile?.userId) {
-        saved.clear(); favouriteErrors.clear(); followStates.clear();
+        saved.clear(); favouriteErrors.clear(); uncertainFavourites.clear(); followStates.clear();
         if (next) {
           try {
             const key = 'qq_favourite_ui_v1:' + next.userId, records = (await chrome.storage.local.get(key))[key] || {};
@@ -126,24 +137,47 @@
       });
       favouriteStoreTail = run.catch(() => {}); return favouriteStoreTail;
     }
-    async function requireAccount() { await refreshAccount(); if (!profile) throw Error('请先在扩展图标或「账号 / 设置」连接 QQ 账号'); return profile; }
-    async function favourite(item, selected) {
+    async function requireAccount() {
+      const previous = profile?.userId;
+      if (checkingAccount || !profile) await refreshAccount();
+      if (!alive() || !profile) throw Error('请先在扩展图标或「账号 / 设置」连接 QQ 账号');
+      if (previous && profile.userId !== previous) throw Error('QQ 账号已变化，请重新操作');
+      return profile;
+    }
+    async function favourite(item, selected, checkOnly = false) {
       const key = selected + ':' + item.mid;
-      if (favouriteBusy.has(key)) return;
-      // Optimistic: flip the button at once, let the background verify, and roll back if QQ refuses.
-      if (!profile) {
-        try { await requireAccount(); } catch (error) { favouriteErrors.set(key, error.message); toast(error.message); renderRows(); return; }
-      }
-      const owner = profile, before = saved.get(key) === true, wanted = !before;
-      favouriteBusy.add(key); favouriteErrors.delete(key); saved.set(key, wanted); renderRows();
+      if (favouriteBusy.has(key) || (!checkOnly && uncertainFavourites.has(key))) return;
+      favouriteBusy.add(key);
+      let owner, before;
       try {
-        const result = await post('/favourite/set', {kind:selected,mid:item.mid,userId:owner.userId,collected:wanted,requestId:crypto.randomUUID()});
-        if (!alive()) return;
-        if (!result.ok) throw Error(result.message || '收藏结果未确认，请在 QQ 官网核对');
-        saved.set(key, result.collected); await rememberFavourite(owner.userId, key, result.collected);
-        toast(result.collected ? '已收藏' : '已取消收藏');
+        owner = await requireAccount();
+        before = saved.get(key) === true;
+        if (!checkOnly) { favouriteErrors.delete(key); saved.set(key, !before); }
+        renderRows();
+        const target = {kind:selected,mid:item.mid,userId:owner.userId};
+        const result = checkOnly ? await post('/favourite/status', target)
+          : await post('/favourite/set', {...target,collected:!before,requestId:crypto.randomUUID()});
+        if (!alive() || profile?.userId !== owner.userId) return;
+        const confirmed = (result.ok || result.verified) && typeof result.collected === 'boolean'
+          && (!result.profile || result.profile.userId === owner.userId);
+        if (!confirmed) {
+          if (result.uncertain || result.ok) uncertainFavourites.add(key);
+          throw Error(result.message || '收藏结果未确认，请先核对收藏状态');
+        }
+        uncertainFavourites.delete(key);
+        saved.set(key, result.collected);
+        rememberFavourite(owner.userId, key, result.collected);
+        if (!result.ok) favouriteErrors.set(key, result.message);
+        else {
+          favouriteErrors.delete(key);
+          toast(checkOnly ? (result.collected ? '已核对，当前已收藏' : '已核对，当前未收藏')
+            : (result.collected ? '已收藏' : '已取消收藏'));
+        }
       } catch (error) {
-        if (alive()) { saved.set(key, before); favouriteErrors.set(key, error.message); toast(error.message); }
+        if (alive() && (!owner || profile?.userId === owner.userId)) {
+          if (owner) saved.set(key, before);
+          favouriteErrors.set(key, error.message);
+        }
       } finally { favouriteBusy.delete(key); if (alive() && !pickerState) renderRows(); }
     }
     function officialItem(selected, item, label, className = 'chip') {
@@ -178,7 +212,7 @@
       if (!pickerState) renderRows();
     }
     async function loadFollowStates(artists, openedEpoch=epoch, explicit=false){
-      await refreshAccount();
+      if(explicit || checkingAccount)await refreshAccount();
       if(!alive()||epoch!==openedEpoch||!profile)return;
       const owner=profile.userId;
       const r=await post('/follow/status',{mids:artists.map(a=>a.mid),userId:owner});
@@ -284,7 +318,7 @@
         if (kind === 'album' || kind === 'song') {
           const selected = kind, key = kind + ':' + item.mid, collected = saved.get(key) === true, syncing = favouriteBusy.has(key);
           const collect = button(collected ? '✓ 已收藏' : '♡ 收藏', () => favourite(item, selected), 'chip' + (collected ? ' done' : '') + (syncing ? ' syncing' : ''));
-          collect.disabled = syncing; collect.setAttribute('aria-pressed', String(collected)); collect.setAttribute('aria-busy', String(syncing)); actions.appendChild(collect);
+          collect.disabled = syncing || uncertainFavourites.has(key); collect.setAttribute('aria-pressed', String(collected)); collect.setAttribute('aria-busy', String(syncing)); actions.appendChild(collect);
           if (kind === 'album') {
             const isOpen = expanded === item.mid;
             const expand = button(isOpen ? '收起曲目' : '曲目', () => { expanded = isOpen ? null : item.mid; if(!isOpen)commentExpanded=null; renderRows(); if (!isOpen) loadTracks(item); });
@@ -293,10 +327,19 @@
           const commentKey=kind+':'+item.mid,opened=commentExpanded===commentKey,total=commentStates.get(commentKey)?.total;
           const comment=button((opened?'收起评论':'评论')+(Number.isSafeInteger(total)?' '+total:''),()=>toggleComments(item,selected),'chip comments-toggle');
           comment.setAttribute('aria-expanded',String(opened));actions.append(comment,button('＋ 加入歌单', () => picker(item, selected)));
-          if (selected === 'album') actions.appendChild(button('★ 评分歌单', () => ratingPlaylists(item)));
+          if (selected === 'album' && ctx.site !== 'bandcamp') actions.appendChild(button('★ 评分歌单', () => ratingPlaylists(item)));
         }
         info.appendChild(actions); row.appendChild(info); wrapper.appendChild(row);
-        const error = favouriteErrors.get(kind + ':' + item.mid); if (error) wrapper.appendChild(node('div', error, 'favourite-error'));
+        const itemKey = kind + ':' + item.mid, error = favouriteErrors.get(itemKey);
+        if (error) {
+          const selected = kind, box = node('div', error, 'favourite-error');
+          if (uncertainFavourites.has(itemKey)) {
+            const check = button('核对收藏状态', () => favourite(item, selected, true));
+            check.disabled = favouriteBusy.has(itemKey);
+            box.appendChild(check);
+          }
+          wrapper.appendChild(box);
+        }
         if(kind==='artist'&&followStates.get(item.mid)?.error){
           const box=node('div',followStates.get(item.mid).error,'favourite-error');
           box.appendChild(button('核对关注状态',()=>loadFollowStates([item],epoch,true)));wrapper.appendChild(box);
@@ -322,7 +365,7 @@
     function ratingPlaylists(album) {
       if (writeBusy) { toast('歌单操作进行中，请稍候'); return; }
       pickerState = null;
-      const view = NERatingPlaylists.createView({platform:'qq', album, call,
+      const view = NERatingPlaylists.createView({platform:'qq', album, call, site:ctx.site,
         back:() => { ratingView = null; renderRows(); }, active:() => alive() && ratingView === view,
         withWrite:async action => {
           if (writeBusy) throw Error('歌单操作进行中，请稍候');
@@ -450,18 +493,22 @@
       const alive=()=>host===holder&&holder.isConnected&&!abort.signal.aborted;
       const fetchPage=async url=>{
         const local=new AbortController(),stop=()=>local.abort();abort.signal.addEventListener('abort',stop,{once:true});const timer=setTimeout(stop,12000);
-        try{const r=await fetch(url,{credentials:'include',redirect:'error',signal:local.signal});if(!r.ok)throw Object.assign(Error('读取 RYM 页面失败（HTTP '+r.status+'）'),{status:r.status});return new DOMParser().parseFromString(await r.text(),'text/html');}
+        try{const r=await fetch(url,{credentials:'include',redirect:'error',signal:local.signal});if(!r.ok){const retry=r.headers.get('Retry-After');const retryAfterMs=/^\d+$/.test(retry||'')?Number(retry)*1000:Math.max(0,Date.parse(retry)-Date.now())||0;throw Object.assign(Error('读取 RYM 页面失败（HTTP '+r.status+'）'),{status:r.status,retryAt:retryAfterMs?Date.now()+retryAfterMs:undefined});}return new DOMParser().parseFromString(await r.text(),'text/html');}
         finally{clearTimeout(timer);abort.signal.removeEventListener('abort',stop);}
       };
       const metadataBridge=path=>new Promise(resolve=>chrome.runtime.sendMessage({type:'api',path},r=>resolve(chrome.runtime.lastError?{ok:false,message:'首曲查询后台无响应'}:r)));
-      const albumLookup=NERYMFirstTrack.create({base:location.href,fetchPage,storage:chrome.storage.local,active:alive,
-        external:entry=>metadataBridge('/metadata/album-first?title='+encodeURIComponent(entry.title)+'&artist='+encodeURIComponent(entry.artist))});
+      const library=globalThis.EaseAOTYLibrary || globalThis.EaseBandcampPage;
+      const listModel=library?.model || NEListImport;
+      const site=library?.model.site || 'RYM';
+      // QQ 的 RYM 失败路径不再调用后台已停用的 /metadata/album-first，保留真实错误与暂停原因。
+      const albumLookup=library ? library.lookup(alive) : NERYMFirstTrack.create({base:location.href,fetchPage,storage:chrome.storage.local,active:alive});
       let controller,matching=false,matched=[],failures=[],accepted=false,progress='';
       const makeEl=(tag,props={},children=[])=>{const n=node(tag);for(const [k,v]of Object.entries(props)){if(k==='text')n.textContent=v;else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else n.setAttribute(k,v);}for(const c of [].concat(children))n.append(typeof c==='string'?document.createTextNode(c):c);return n;};
       controller=NEListImportUI.create({el:makeEl,bridge:metadataBridge,render:renderList,login:()=>({loggedIn:Boolean(profile),profile}),
-        storage:chrome.storage.local,scope:async()=>'qq',doc:document,url:location.href,model:NEListImport,active:alive,fetchPage,
+        storage:chrome.storage.local,scope:async()=>'qq',doc:document,url:ctx.sourceUrl || location.href,model:listModel,active:alive,fetchPage,
+        albumKey:entry=>albumLookup.keyOf?.(entry)??null,cachedAlbums:entries=>albumLookup.cachedMany?.(entries)??entries.map(()=>null),
         lookupAlbum:entry=>albumLookup.resolve(entry)});
-      cleanups.push(()=>{controller.destroy();abort.abort();});
+      cleanups.push(()=>{controller.destroy();albumLookup.dispose?.();abort.abort();});
       async function match(){
         if(matching||!controller.state.migration.ready)return;
         matching=true;matched=[];failures=[];accepted=false;const entries=controller.migrationEntries();
@@ -474,25 +521,60 @@
         matching=false;progress='QQ 匹配完成：'+matched.length+'/'+entries.length;renderList();
       }
       function renderList(){
-        if(!alive()||!controller||pickerState)return;const out=controller.state.migration;body.textContent='';const content=node('section','','list-import');body.appendChild(content);
-        content.append(node('h3','将 RYM list 录入 QQ 歌单'),node('p','专辑取原曲目表的首曲（含前奏），单曲保留原条目；匹配采用 QQ 搜索首条，提交前可核对。'));
-        const generate=button(out.reading?'正在读取…':'生成歌曲清单',()=>{matched=[];failures=[];progress='';controller.generateMigration();});generate.disabled=out.reading||matching;content.appendChild(generate);
-        if(out.reading)content.appendChild(node('p','已读 '+out.pages+' 页，首曲已处理 '+out.resolving+'/'+out.albumTotal));
+        if(!alive()||!controller||pickerState)return;const out=controller.state.migration,busy=out.reading||matching;body.textContent='';const content=node('section','','list-import');body.appendChild(content);
+        const resetMatch=()=>{matched=[];failures=[];accepted=false;progress='';};
+        content.append(node('h3',library?'将 '+site+' 本页清单录入 QQ 歌单':'将 RYM list 录入 QQ 歌单'),node('p',(listModel.help?.(ctx.sourceUrl) || '专辑取原曲目表的首曲（含前奏），单曲保留原条目。')+'匹配采用 QQ 搜索首条，提交前可核对。'));
+        if(listModel.lookupConcurrencyOptions?.length){
+          const field=node('label','首曲并发','list-field'),select=node('select');
+          select.setAttribute('aria-label','首曲并发');select.disabled=busy;
+          for(const n of listModel.lookupConcurrencyOptions){const option=node('option',n+' 路');option.value=String(n);select.appendChild(option);}
+          select.value=String(controller.state.lookupConcurrency);
+          select.addEventListener('change',()=>controller.setLookupConcurrency(select.value));field.appendChild(select);content.appendChild(field);
+        }
+        const generate=button(out.reading?'正在读取…':'生成歌曲清单',()=>{resetMatch();controller.generateMigration();});generate.disabled=busy;content.appendChild(generate);
+        if(out.reading||out.ready||out.error||out.releaseTotal||out.blocked||out.failures.length){
+          const stats=node('p','已读 '+out.pages+' 页 · '+out.total+' 个条目'
+            +(out.albumTotal?' · '+out.albumTotal+' 行专辑':'')
+            +(out.releaseTotal||out.albumTotal?' · '+out.releaseTotal+' 张不同发行 · '+out.cachedTotal+' 张已缓存 · '+out.pendingTotal+' 张待查':'')
+            +(out.albumTotal?' · 首曲已处理 '+out.resolving+'/'+out.albumTotal:'')
+            +(out.elapsed?' · 用时 '+out.elapsed+' 秒':'')
+            +(out.ready?' · 可导出歌曲 '+out.count+' 首':''));
+          stats.setAttribute('role','status');
+          content.appendChild(stats);
+        }
+        if(out.reading&&out.message)content.appendChild(node('p',out.message));
         if(out.error)content.appendChild(node('div',out.error,'status error'));
-        if(out.failures.length){content.appendChild(button('重试首曲失败项',()=>controller.retryFailed()));content.appendChild(button('确认跳过首曲失败项',()=>controller.excludeAllFailures()));}
+        if(out.blocked){
+          content.appendChild(node('p','整批暂停，后续专辑尚未读取；不是这些专辑都没有首曲。','status'));
+          if(/^https:\/\//i.test(out.blocked.url||''))content.appendChild(link('打开 '+site+' 原专辑页 ↗',out.blocked.url));
+          const resume=button('继续读取未完成项',()=>{resetMatch();controller.continueRun();});resume.disabled=busy;content.appendChild(resume);
+        }
+        if(out.failures.length){
+          const failBox=node('details','','migration-excluded');failBox.open=true;
+          failBox.appendChild(node('summary','首曲查询失败 '+out.failures.length+' 项 · 成功结果已保留'));
+          for(const item of out.failures){
+            failBox.appendChild(node('p',item.position+'. '+item.title+' — '+item.artist+'：'+item.message));
+            const excludeOne=button('排除第 '+item.position+' 项',()=>{resetMatch();controller.excludeFailure(item.index);});
+            excludeOne.disabled=busy;failBox.appendChild(excludeOne);
+          }
+          content.appendChild(failBox);
+          const retry=button('重试首曲失败项',()=>{resetMatch();controller.retryFailed();});retry.disabled=busy;
+          const skipAll=button('确认跳过首曲失败项',()=>{resetMatch();controller.excludeAllFailures();});skipAll.disabled=busy;
+          content.append(retry,skipAll);
+        }
         if(out.ready){
-          const text=node('textarea','','list-input migration-text');text.value=out.text;text.readOnly=true;text.setAttribute('aria-label','RYM list 歌曲清单');content.appendChild(text);
+          const text=node('textarea','','list-input migration-text');text.value=out.text;text.readOnly=true;text.setAttribute('aria-label',library?site+' 本页歌曲清单':'RYM list 歌曲清单');content.appendChild(text);
           content.appendChild(button('复制歌曲清单',async()=>{try{await navigator.clipboard.writeText(out.text);toast('已复制歌曲清单');}catch(_){toast('复制失败，请选中文字手动复制');}}));
-          content.appendChild(button('下载 TXT',()=>{const url=URL.createObjectURL(new Blob([out.text],{type:'text/plain;charset=utf-8'}));const a=node('a');a.href=url;a.download='rym-qq-songs.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
-          const b=button(matching?'匹配中…':'批量匹配 QQ 歌曲',match);b.disabled=matching||out.reading;content.appendChild(b);
+          content.appendChild(button('下载 TXT',()=>{const url=URL.createObjectURL(new Blob([out.text],{type:'text/plain;charset=utf-8'}));const a=node('a');a.href=url;a.download=site.toLowerCase()+'-qq-songs.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
+          const b=button(matching?'匹配中…':'批量匹配 QQ 歌曲',match);b.disabled=busy;content.appendChild(b);
         }
         if(progress)content.appendChild(node('p',progress));
         const details=node('details');details.appendChild(node('summary','核对 QQ 匹配结果（'+matched.length+'）'));
         const list=node('ol');for(const m of matched){const li=node('li',m.entry.title+' — '+m.entry.artist+' → '+m.song.name+' — '+m.song.artist);list.appendChild(li);}details.appendChild(list);if(matched.length)content.appendChild(details);
         const omitted=[...out.excluded,...failures.map(f=>({title:f.entry.title,artist:f.entry.artist,reason:f.message}))];
         if(omitted.length){const lines=node('details');lines.appendChild(node('summary','未包含 '+omitted.length+' 项'));for(const f of omitted)lines.appendChild(node('p',f.title+' — '+f.artist+'：'+f.reason));content.appendChild(lines);
-          const check=node('input');check.type='checkbox';check.checked=accepted;const label=node('label','我确认省略上述未包含的条目','list-field');label.prepend(check);check.addEventListener('change',()=>{accepted=check.checked;renderList();});content.appendChild(label);}
-        if(!matching&&matched.length){const area=node('section'),b=button('选择 QQ 歌单并确认录入',()=>picker({mids:matched.map(m=>m.song.mid)},'batch',area));b.disabled=Boolean(omitted.length&&!accepted);content.append(b,area);}
+          const check=node('input');check.type='checkbox';check.checked=accepted;check.disabled=busy;const label=node('label','我确认省略上述未包含的条目','list-field');label.prepend(check);check.addEventListener('change',()=>{accepted=check.checked;renderList();});content.appendChild(label);}
+        if(!busy&&matched.length){const area=node('section'),b=button('选择 QQ 歌单并确认录入',()=>picker({mids:matched.map(m=>m.song.mid)},'batch',area));b.disabled=Boolean(omitted.length&&!accepted);content.append(b,area);}
       }
       listRender=renderList;renderList();
     }

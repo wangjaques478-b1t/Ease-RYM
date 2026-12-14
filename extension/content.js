@@ -13,6 +13,11 @@
   if (window.__rymNeteaseLoaded) return;
   window.__rymNeteaseLoaded = true;
 
+  const aoty = globalThis.EaseAOTYPage;
+  const bandcamp = globalThis.EaseBandcampPage;
+  if (bandcamp && !EaseBandcamp.route(location.href)) return;
+  const optionalPage = aoty || bandcamp;
+  const siteLibrary = globalThis.EaseAOTYLibrary || bandcamp;
   // ------------------------------------------------------------ 图标
   const ICON_SVG = `
 <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -125,6 +130,7 @@
   // 搜索词：专辑名在前，艺人名在后，中间一个空格。
   // 不能出现 "专辑名 by 艺人名" 这种 RYM 式写法——网易云会把它当成三个词去匹配。
   function buildQuery(info) {
+    if (info.site === 'aoty' || info.site === 'bandcamp') return [info.title, info.artist].filter(Boolean).join(' ');
     let title = clean(info.title);
     let artist = clean(info.artist);
 
@@ -231,6 +237,7 @@
   let ratingCache;
 
   function parseRating() {
+    if (optionalPage) return null;
     if (ratingCache !== undefined) return ratingCache;
     ratingCache = null;
     const body = document.body;
@@ -323,7 +330,7 @@
   }
 
   function refreshEntryBadge(btn, force = false, resolve = true) {
-    if (settingsCache?.musicProvider === 'qq') { paintProviderEntries(); return; }
+    if (settingsCache?.musicProvider === 'qq') { if (!optionalPage) paintProviderEntries(); return; }
     const pathname = location.pathname;
     if (!force && btn.__badgePath === pathname) return;
     btn.__badgePath = pathname;
@@ -341,7 +348,7 @@
   function rememberReleaseCollection(pathname, album, saved, mode) {
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: 'rememberReleaseCollection', pathname, id: album.id,
+        chrome.runtime.sendMessage({ type: 'rememberReleaseCollection', pathname, ctx: bandcamp ? ui.ctx : undefined, id: album.id,
           collected: saved, mode }, (res) => {
           const error = chrome.runtime.lastError;
           const entry = document.getElementById('rym-netease-album-slot');
@@ -565,6 +572,7 @@
       const img = btn.querySelector('img.rym-netease-icon');
       const src = chrome.runtime.getURL(qq ? 'icons/qq.svg' : 'icons/netease256.png');
       if (img && img.src !== src) img.src = src;
+      if (btn.classList.contains('ease-bandcamp-label') || btn.classList.contains('ease-bandcamp-track') || btn.classList.contains('ease-aoty-label') || btn.classList.contains('ease-aoty-track')) continue;
       const badge = btn.querySelector('.rym-netease-collection-badge');
       if (badge) badge.hidden = qq;
       if (qq) {
@@ -933,6 +941,7 @@
     ui.listImport = null;
     ui.playlistPicker = null;
     ui.ratingPicker = null;
+    ui.syncView?.dispose?.();
     ui.syncView = null;
     if (panelEl && panelEl.isConnected) {
       if (typeof panelEl.__cleanup === 'function') panelEl.__cleanup();
@@ -945,7 +954,9 @@
   }
 
   async function openPanel(anchor) {
+    const opening = searchEpoch;
     const selectedSettings = await getSettings();
+    if (optionalPage && (opening !== searchEpoch || !anchor.isConnected)) return;
     settingsCache = selectedSettings;
     if (selectedSettings.musicProvider === 'qq' && globalThis.QQPanel && anchor.__ctx?.type!=='rating-print') {
       const ctx = anchor.__ctx || pageAlbumInfo();
@@ -996,13 +1007,25 @@
     };
 
     const openedPanel = panelEl;
-    if(ctx.type==='rating-print'){ui.loading=false;openSyncView();return;}
+    if(ctx.type==='rating-print'){
+      ui.loading=false;
+      if (aoty) {
+        try { ratingLibrary = EaseAOTYLibrary.ratings(); }
+        catch (err) {
+          panelEl.append(renderHeader(), el('div',{class:'body',text:err.message}));
+          return;
+        }
+      }
+      openSyncView();return;
+    }
     if (ui.mode === 'list') {
-      const albumLookup = createAlbumLookup(() => panelEl === openedPanel, { rymFirst: true });
+      const albumLookup = siteLibrary ? siteLibrary.lookup(() => panelEl === openedPanel) : createAlbumLookup(() => panelEl === openedPanel, { rymFirst: true });
       const fetchPage = albumLookup.fetchPage;
       const view = NEListImportUI.create({ el, bridge, render: renderPanel, login: () => ui.login,
         storage: chrome.storage.local, scope: async () => (await getSettings()).mode || 'pure',
-        doc: document, url: location.href, model: NEListImport, active: () => panelEl === openedPanel, fetchPage,
+        doc: document, url: ctx.sourceUrl || location.href, model: siteLibrary?.model || NEListImport, active: () => panelEl === openedPanel, fetchPage,
+        albumKey: entry => albumLookup.keyOf?.(entry) ?? null,
+        cachedAlbums: entries => albumLookup.cachedMany?.(entries) ?? entries.map(() => null),
         lookupAlbum: entry => albumLookup.resolve(entry),
       });
       ui.listImport = view;
@@ -1027,11 +1050,11 @@
       el('span', { class: 'head-title', text: ui.mode === 'artist' ? 'Ease RYM · 艺人' : 'Ease RYM' }),
       el('span', { class: 'who', text: who }),
       el('span', { class: 'grow' }),
-      el('button', {
+      optionalPage ? null : el('button', {
         class: 'iconbtn', title: '同步我的评分', 'aria-label': '同步我的评分', text: '⇄',
         onclick: openSyncView,
       }),
-      el('button', {
+      aoty && ui.mode === 'rating-print' ? null : el('button', {
         class: 'iconbtn', title: '刷新', text: '↻',
         onclick: async () => {
           if(ui.mode==='rating-print'){
@@ -1069,12 +1092,13 @@
 
     panelEl.appendChild(renderHeader());
 
+    if (aoty && EaseAOTY.summary(ui.ctx)) panelEl.append(el('div',{class:'rating-note',text:EaseAOTY.summary(ui.ctx)}));
     if (ui.syncView) {
       const syncBody = el('div', { class: 'body' });
       syncBody.appendChild(ui.syncView.element);
       panelEl.appendChild(syncBody);
       panelEl.appendChild(el('div', { class: 'foot' }, [
-        el('span', { text: '按你的评分分组生成首曲文本；复用 list 读取流程，可暂停' }),
+        el('span', { text: '按评分分组生成已核对的代表曲文本' }),
       ]));
       syncBody.scrollTop = scrollTop;
       return;
@@ -1215,7 +1239,7 @@
       onclick: () => toggleComments(album),
     }));
     actions.appendChild(el('button', { class: 'chip', text: '＋ 加入歌单', onclick: () => openPlaylistPicker('album', album) }));
-    actions.appendChild(el('button', { class: 'chip', text: '★ 评分歌单', onclick: () => openRatingPlaylists(album) }));
+    if (!bandcamp) actions.appendChild(el('button', { class: 'chip', text: '★ 评分歌单', onclick: () => openRatingPlaylists(album) }));
 
     meta.appendChild(actions);
     row.appendChild(meta);
@@ -1426,7 +1450,7 @@
     if (playlistWriteBusy) { toast('歌单操作进行中，请稍候'); return; }
     if (!ui.login.loggedIn) { toast('请先在「账号 / 设置」连接网易云账号'); return; }
     ui.playlistPicker = null;
-    const view = NERatingPlaylists.createView({platform:'netease', album, call:bridge,
+    const view = NERatingPlaylists.createView({platform:'netease', album, call:bridge, site:ui.ctx?.site,
       back:() => { ui.ratingPicker = null; renderPanel(); },
       active:() => ui.ratingPicker === view,
       withWrite:async action => {
@@ -1450,7 +1474,8 @@
       if (!response.ok) {
         const retry = response.headers.get('Retry-After');
         const retryAfterMs = /^\d+$/.test(retry || '') ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now()) || 0;
-        throw Object.assign(Error('读取 RYM 页面失败（HTTP ' + response.status + '），已暂停自动读取'), {retryAfterMs,status:response.status});
+        throw Object.assign(Error('读取 RYM 页面失败（HTTP ' + response.status + '），已暂停自动读取'),
+          {retryAfterMs, status:response.status, retryAt:retryAfterMs ? Date.now() + retryAfterMs : undefined});
       }
       return new DOMParser().parseFromString(await response.text(), 'text/html');
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
@@ -1467,14 +1492,19 @@
         const timer = setTimeout(abort, 12000);
         try {
         const response = await fetch(url, { credentials: 'include', redirect: 'error', signal: pageController.signal });
-        if (!response.ok) throw Object.assign(new Error('读取 RYM 页面失败（HTTP ' + response.status + '），请在浏览器打开原页面检查后重试'), { status: response.status });
+        if (!response.ok) {
+          const retry = response.headers.get('Retry-After');
+          const retryAfterMs = /^\d+$/.test(retry || '') ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now()) || 0;
+          throw Object.assign(new Error('读取 RYM 页面失败（HTTP ' + response.status + '），请在浏览器打开原页面检查后重试'),
+            { status: response.status, retryAt: retryAfterMs ? Date.now() + retryAfterMs : undefined });
+        }
         return new DOMParser().parseFromString(await response.text(), 'text/html');
         } finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort); }
     };
     if (rymFirst) {
       const lookup = NERYMFirstTrack.create({ base: location.href, fetchPage, storage: chrome.storage.local,
         active: () => isActive() && !controller.signal.aborted });
-      return { fetchPage, resolve: lookup.resolve, cachedMany: lookup.cachedMany, dispose: () => controller.abort() };
+      return { fetchPage, resolve: lookup.resolve, cachedMany: lookup.cachedMany, keyOf: lookup.keyOf, dispose: () => { lookup.dispose(); controller.abort(); } };
     }
     const resolve=entry=>{if(!isActive()||controller.signal.aborted)throw Error('面板已关闭');return bridge('/metadata/album-representative?title='+encodeURIComponent(entry.title)+'&artist='+encodeURIComponent(entry.artist),{timeout:75000});};
     return {fetchPage,resolve,cachedMany:entries=>NEAlbumSongsUI.cachedMany(chrome.storage.local,entries),dispose:()=>controller.abort()};
@@ -1632,6 +1662,7 @@
     const mode = ui.mode, tab = ui.tab;
     ui.playlistPicker = null;
     ui.ratingPicker = null;
+    ui.syncView?.dispose?.();
     ui.syncView = null;
     ui.loading = true;
     ui.searchError = '';
@@ -1948,6 +1979,12 @@
   }
 
   function boot() {
+    if (optionalPage) {
+      primeSettings();
+      optionalPage.mount({buildButton, paint:paintProviderEntries, refresh:refreshEntryBadge,
+        dismiss:() => { closePanel(); globalThis.QQPanel?.close(); }});
+      return;
+    }
     rememberOpenRelease();
     ratingLibrary = NERatingLibrary.create({fetchPage:fetchRymPage,printMode:true});
     ratingLibrary.start();

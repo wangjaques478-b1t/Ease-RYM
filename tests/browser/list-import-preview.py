@@ -39,6 +39,18 @@ with sync_playwright() as p:
         url = route.request.url
         requests.append(url)
         if '/release/' in url:
+            if '/qq-fail/' in url:
+                route.fulfill(status=200, content_type='text/html', body='<title>Release</title><p>No tracklist</p>')
+                return
+            if '/qq-pause/' in url:
+                if page.evaluate("localStorage.getItem('mock_qq_pause')"):
+                    route.fulfill(status=403, content_type='text/html', body='<title>Blocked</title>')
+                    return
+                route.fulfill(status=200, content_type='text/html', body='<title>Release</title><div id="tracks"><div class="track"><span class="tracklist_num">1</span><span class="tracklist_title">Paused Intro</span></div></div>')
+                return
+            if '/qq-untried/' in url:
+                route.fulfill(status=200, content_type='text/html', body='<title>Release</title><div id="tracks"><div class="track"><span class="tracklist_num">1</span><span class="tracklist_title">Untried Intro</span></div></div>')
+                return
             if page.evaluate("localStorage.getItem('mock_403')"):
                 route.fulfill(status=403, content_type='text/html', body='<title>Blocked</title>')
                 return
@@ -63,10 +75,10 @@ with sync_playwright() as p:
       const net=()=>JSON.parse(localStorage.getItem('mock_net')||'[]');
       const write=value=>{const all=net();all.push(value);localStorage.setItem('mock_net',JSON.stringify(all));};
       let migrationService;
-      window.chrome={storage:{onChanged:{addListener(){}},local:{get:async key=>({[key]:read()[key]}),set:async obj=>save({...read(),...obj})}},
+      window.chrome={storage:{onChanged:{addListener(){}},local:{get:async key=>Array.isArray(key)?Object.fromEntries(key.map(k=>[k,read()[k]])):({[key]:read()[key]}),set:async obj=>save({...read(),...obj})}},
         runtime:{getURL(){return icon},sendMessage(msg,callback){
           if(!callback)return;
-          if(msg.type==='getSettings'){callback({mode:'pure',playMode:'web'});return;}
+          if(msg.type==='getSettings'){callback({mode:'pure',playMode:'web',musicProvider:localStorage.getItem('mock_provider')||'netease'});return;}
           const url=new URL(msg.path||'/','https://fixture');const body=msg.options?.body;let result;
           if(url.pathname.startsWith('/playlist/migrate/')){
             migrationService ||= NEMigrationService.create({scope:'browser_fixture',account:async()=>({userId:7}),
@@ -84,7 +96,7 @@ with sync_playwright() as p:
               migrationService.attach(body):migrationService.status(url.searchParams.get('requestId'));
             task.then(callback).catch(error=>callback({ok:false,message:error.message}));return;
           }
-          if(url.pathname.startsWith('/metadata/'))throw Error('List must not query external metadata: '+url.pathname);
+          if(url.pathname.startsWith('/metadata/')){localStorage.setItem('mock_metadata',url.pathname);throw Error('List must not query external metadata: '+url.pathname);}
           else if(url.pathname==='/login/status')result=localStorage.getItem('mock_logout')?{ok:true,loggedIn:false}:{ok:true,loggedIn:true,profile:{userId:7,nickname:'Fixture User'}};
           else if(url.pathname.startsWith('/search/')){
             const attempt=Number(localStorage.getItem('mock_search_count')||0)+1;
@@ -94,8 +106,8 @@ with sync_playwright() as p:
             }
             const q=url.searchParams.get('q');const missing=q.includes('Missing');
             const album=url.pathname.endsWith('/album');
-            const item={id:album?201:11,name:album?'Winter Album':'First Christmas',artist:'Artist',year:2026};
-            result={ok:true,albums:album&&!missing?[item,{...item,id:202}]:[],songs:!album&&!missing?[item,{...item,id:12}]:[]};
+            const item={id:album?201:11,mid:album?'alb01':'song01',name:album?'Winter Album':'First Christmas',artist:'Artist',year:2026};
+            result={ok:true,albums:album&&!missing?[item,{...item,id:202}]:[],songs:!album&&!missing?[item,{...item,id:12}]:[],items:!missing?[item]:[]};
           }else if(url.pathname==='/album/detail')result={ok:true,album:{id:201,name:'Winter Album',songs:[{id:21,name:'Winter Intro',artist:'Artist'},{id:22,name:'Later Song',artist:'Artist'}]}};
           else if(url.pathname==='/playlist/import/prepare'){
             const ids=[...new Set(body.ids)];result={ok:true,jobId:body.jobId,status:'ready',name:body.name,source:body.source,
@@ -112,13 +124,16 @@ with sync_playwright() as p:
           setTimeout(()=>callback(result),30);
         }}};
     })();'''.replace('ICON',json.dumps(icon)))
-    names=['lib/migration-service.js']+json.loads((root/'extension/manifest.json').read_text(encoding='utf-8'))['content_scripts'][0]['js']
+    names=['lib/aoty.js','lib/bandcamp.js','lib/migration-service.js']+json.loads((root/'extension/manifest.json').read_text(encoding='utf-8'))['content_scripts'][0]['js']
     page.add_init_script('\n'.join((root/'extension'/name).read_text(encoding='utf-8') for name in names))
     page.goto(source+'?_wl_challenge_id=secret',wait_until='networkidle')
     page.locator('#rym-netease-list-slot').click()
+    expect(page.get_by_label('首曲并发')).to_have_value('16')
+    page.get_by_label('首曲并发').select_option('4')
     page.get_by_role('button',name='生成迁移文本',exact=True).click()
     text='First Christmas - Artist\nWinter Intro - Artist\nFirst Christmas - Artist\nMissing Christmas - Artist'
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value(text)
+    expect(page.get_by_text(re.compile('1 行专辑 · 1 张不同发行 · 0 张已缓存 · 0 张待查'))).to_be_visible()
     assert page.evaluate("Number(localStorage.getItem('mock_search_count')||0)")==0
     expect(page.get_by_role('button', name='查看未包含（1）',exact=True)).to_be_visible()
     page.get_by_role('button', name='查看未包含（1）',exact=True).click()
@@ -150,6 +165,71 @@ with sync_playwright() as p:
       const entries=NEListImport.parse(d,location.href).entries;
       return entries.length===2&&entries[0].title==='Love to Keep Me Warm'&&entries[0].artist==='Laufey / dodie'&&entries[1].artist==='Kirov Orchestra / Valery Gergiev';
     }""")
+    # The same RYM list goes through the QQ panel with the shared batched cache and no metadata fallback.
+    page.evaluate("localStorage.setItem('mock_provider','qq')")
+    page.reload(wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
+    expect(page.locator('#ease-qq-host').get_by_label('首曲并发')).to_have_value('16')
+    page.locator('#ease-qq-host').get_by_label('首曲并发').select_option('8')
+    page.get_by_role('button',name='生成歌曲清单',exact=True).click()
+    expect(page.locator('#ease-qq-host .migration-text')).to_have_value(text)
+    expect(page.locator('#ease-qq-host').get_by_text(re.compile('1 行专辑 · 1 张不同发行 · 1 张已缓存 · 0 张待查'))).to_be_visible()
+    assert len([url for url in requests if '/release/' in url])==1
+    assert page.evaluate("localStorage.getItem('mock_metadata')") is None
+    # Verify independent failures, continued reads, immediate retry and QQ match confirmation.
+    qq_mixed_source='https://rateyourmusic.com/list/MarilynRoxie/qq-mixed-state/'
+    qq_mixed_html=html(row('album','qq-fail','Fail Album')+row('album','qq-pause','Pause Album')+row('album','qq-untried','Untried Album'))
+    page.route(qq_mixed_source,lambda route:route.fulfill(status=200,content_type='text/html',body=qq_mixed_html))
+    page.evaluate("localStorage.setItem('mock_qq_pause','1')")
+    page.goto(qq_mixed_source,wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
+    qq_host=page.locator('#ease-qq-host')
+    qq_host.get_by_role('button',name='生成歌曲清单',exact=True).click()
+    expect(qq_host.get_by_text(re.compile('3 行专辑 · 3 张不同发行 · 0 张已缓存 · 0 张待查'))).to_be_visible(timeout=10000)
+    expect(qq_host.get_by_text('首曲查询失败 2 项 · 成功结果已保留',exact=True)).to_be_visible()
+    expect(qq_host.get_by_text(re.compile('1\\. Fail Album — Artist：.*曲目表'))).to_be_visible()
+    expect(qq_host.get_by_role('button',name='继续读取未完成项',exact=True)).to_have_count(0)
+    expect(qq_host.get_by_role('button',name='排除第 1 项',exact=True)).to_be_enabled()
+    expect(qq_host.get_by_role('button',name='重试首曲失败项',exact=True)).to_be_enabled()
+    expect(qq_host.get_by_role('button',name='确认跳过首曲失败项',exact=True)).to_be_enabled()
+    expect(qq_host.locator('.migration-text')).to_have_count(0)
+    # Hold the retry cache read so we can deterministically assert disabled states while reading.
+    page.evaluate("""() => {
+      const orig = chrome.storage.local.get;
+      chrome.storage.local.get = keys => new Promise((resolve, reject) => {
+        window.__releaseQqRead = () => { chrome.storage.local.get = orig; orig(keys).then(resolve, reject); };
+      });
+    }""")
+    qq_host.get_by_role('button',name='重试首曲失败项',exact=True).click()
+    expect(qq_host.get_by_role('button',name='正在读取…',exact=True)).to_be_disabled()
+    expect(qq_host.get_by_label('首曲并发')).to_be_disabled()
+    expect(qq_host.get_by_role('button',name='排除第 1 项',exact=True)).to_be_disabled()
+    expect(qq_host.get_by_role('button',name='重试首曲失败项',exact=True)).to_be_disabled()
+    expect(qq_host.get_by_role('button',name='确认跳过首曲失败项',exact=True)).to_be_disabled()
+    page.evaluate("window.__releaseQqRead()")
+    expect(qq_host.get_by_role('button',name='排除第 1 项',exact=True)).to_be_enabled()
+    expect(qq_host.get_by_role('button',name='继续读取未完成项',exact=True)).to_have_count(0)
+    # Excluding one failed item cannot publish the remaining failed release.
+    qq_host.get_by_role('button',name='排除第 1 项',exact=True).click()
+    expect(qq_host.get_by_role('button',name='排除第 1 项',exact=True)).to_have_count(0)
+    expect(qq_host.get_by_role('button',name='重试首曲失败项',exact=True)).to_be_enabled()
+    expect(qq_host.locator('.migration-text')).to_have_count(0)
+    # Retry immediately after clearing only the fixture HTTP failure. Old cooldown is ignored.
+    page.evaluate("""() => {
+      localStorage.removeItem('mock_qq_pause');
+      const s = JSON.parse(localStorage.getItem('mock_storage') || '{}');
+      s['ne_rym_metadata_cooldown_v1:'+location.origin]=Date.now()+900000;
+      localStorage.setItem('mock_storage', JSON.stringify(s));
+    }""")
+    qq_host.get_by_role('button',name='重试首曲失败项',exact=True).click()
+    expect(qq_host.locator('.migration-text')).to_have_value('Paused Intro - Artist\nUntried Intro - Artist')
+    expect(qq_host.get_by_text(re.compile('3 行专辑 · 3 张不同发行 · 0 张已缓存 · 0 张待查'))).to_be_visible()
+    qq_host.get_by_role('button',name='批量匹配 QQ 歌曲',exact=True).click()
+    expect(qq_host.get_by_text('核对 QQ 匹配结果（2）',exact=True)).to_be_visible()
+    expect(qq_host.get_by_text('未包含 1 项',exact=True)).to_be_visible()
+    expect(qq_host.get_by_role('button',name='选择 QQ 歌单并确认录入',exact=True)).to_be_disabled()
+    qq_host.get_by_role('checkbox',name='我确认省略上述未包含的条目',exact=True).check()
+    expect(qq_host.get_by_role('button',name='选择 QQ 歌单并确认录入',exact=True)).to_be_enabled()
+    page.evaluate("localStorage.removeItem('mock_provider')")
+    page.goto(source+'?_wl_challenge_id=secret',wait_until='networkidle')
     legacy={
         'ne_list_import_resume:pure:'+source:'old-job',
         'ne_list_match_v1:pure:'+source:{'retryAt':9999999999999,'selected':'11'}
@@ -224,14 +304,19 @@ with sync_playwright() as p:
     assert len([url for url in requests if '/release/album/artist/album-' in url])==33
     expect(page.get_by_role('button',name=re.compile('Deezer'))).to_have_count(0)
     assert page.evaluate("Number(localStorage.getItem('mock_migrate_count')||0)")==0
-    # A challenged release stops the batch and cannot publish partial text.
+    # HTTP errors finish the whole batch as failures, with no cooldown or partial text.
     before=len([url for url in requests if '/release/' in url])
     page.evaluate("localStorage.clear();localStorage.setItem('mock_403','1')")
     page.reload(wait_until='networkidle');page.locator('#rym-netease-list-slot').click()
     page.get_by_role('button',name='生成迁移文本',exact=True).click()
-    expect(page.get_by_text('整批暂停，后续专辑尚未读取；不是这些专辑都没有首曲。',exact=True)).to_be_visible()
+    expect(page.get_by_text('首曲查询失败 32 项 · 成功结果已保留',exact=True)).to_be_visible()
+    expect(page.get_by_role('button',name='继续读取未完成项',exact=True)).to_have_count(0)
     expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_count(0)
-    assert len([url for url in requests if '/release/' in url])-before<=3
+    assert len([url for url in requests if '/release/' in url])-before==32
+    page.evaluate("localStorage.removeItem('mock_403')")
+    page.get_by_role('button',name='重试失败的 32 项',exact=True).click()
+    expect(page.get_by_role('textbox',name='迁移歌曲文本',exact=True)).to_have_value('\n'.join(title+' Intro - Artist' for title in titles))
+    assert len([url for url in requests if '/release/' in url])-before==64
     assert page.evaluate("Number(localStorage.getItem('mock_migrate_count')||0)")==0
     assert not errors,errors
     print(json.dumps({'browser_checks':'passed','pages':2,'entries':5,'migration_lines':4,

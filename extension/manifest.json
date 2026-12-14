@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Ease RYM",
-  "version": "0.2.97",
-  "description": "在 RYM 搜索与播放网易云音乐，收藏、阅读评论和导入 list；可选启用 QQ 音乐专辑、单曲与艺人查询。",
+  "version": "0.2.102",
+  "description": "在 RYM 和可选启用的 AOTY、Bandcamp 上搜索、播放、收藏音乐，查看评论，迁移清单与评分。支持网易云和 QQ 音乐。",
   "permissions": [
     "storage",
     "cookies",
@@ -27,7 +27,10 @@
     "http://y.qq.com/*",
     "https://qq.com/*",
     "http://qq.com/*",
-    "https://api.deezer.com/*"
+    "https://api.deezer.com/*",
+    "https://www.albumoftheyear.org/*",
+    "https://albumoftheyear.org/*",
+    "https://*.bandcamp.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -100,7 +103,10 @@
         "*://rateyourmusic.com/*",
         "*://*.rateyourmusic.com/*",
         "*://sonemic.com/*",
-        "*://*.sonemic.com/*"
+        "*://*.sonemic.com/*",
+        "https://www.albumoftheyear.org/*",
+        "https://albumoftheyear.org/*",
+        "https://*.bandcamp.com/*"
       ]
     }
   ],
