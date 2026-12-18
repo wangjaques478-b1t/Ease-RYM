@@ -27,7 +27,7 @@
 
 ## 快速安装
 
-> 最新桌面版 **[v0.2.102](https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.102)** 新增按需启用的 AOTY 与 Bandcamp 支持。Android 的公开安装包见 [v0.2.97 发布页](https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.97)。
+> 最新版本 **[v0.2.103](https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.103)** 修复 AOTY 纯文本曲目表的首曲读取与逐曲入口。发布页提供桌面版、安卓预览版及源码包。
 
 <!-- 上架 Microsoft Edge Add-ons 后取消注释，把链接换成实际商店地址：
 ### 一键安装（推荐）
@@ -42,7 +42,7 @@
 
 ### 安卓版
 
-从 [v0.2.97 发布页](https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.97) 下载 `ease-rym-android-v0.2.97.zip`，在支持本地扩展 ZIP 的安卓浏览器中安装（**它不是 APK**）。详见 [安卓安装说明](docs/android-install.txt)。
+从 [v0.2.103 发布页](https://github.com/wangjaques478-b1t/Ease-RYM/releases/tag/v0.2.103) 下载 `ease-rym-android-v0.2.103.zip`，在支持本地扩展 ZIP 的安卓浏览器中安装。该文件为扩展 ZIP，安卓预览版已通过隔离 Chromium 加载验证，手机端登录和 App 跳转需在目标浏览器中确认。详见 [安卓安装说明](docs/android-install.txt)。
 
 ### 升级如何保留登录与缓存
 
@@ -59,7 +59,7 @@
 
 ### 2. List / 榜单 / 专辑批量迁移成歌单
 - **RYM List**：自动提取每张专辑原曲目表的第一首（含前奏）与原单曲，按原顺序保留重复项；生成后可预览、复制、下载 TXT，或在核对后直接迁移歌单（网易云确认直迁 / QQ 音乐先匹配再录入）。
-- **AOTY 榜单与 List**：在用户 List、媒体榜单和排行榜点击「迁移本页清单」，一键提取首曲并生成迁移清单。
+- **AOTY 榜单与 List**：在用户 List、媒体榜单和排行榜点击「迁移本页清单」，提取首曲并生成迁移清单。支持纯文本编号曲目表，没有歌曲链接的条目也可点击平台图标搜索。
 - **Bandcamp**：在专辑页点击「迁移整张专辑」按曲目表生成完整歌单；在艺人作品页、乐迷收藏（Collection）或愿望单（Wishlist）点击「迁移本页…」处理当前页已加载条目。仅读公开信息，不下载音频。
 
 ### 3. 按个人评分批量生成歌单
@@ -119,4 +119,4 @@ npm run package:source  # 构建公开源码包 ZIP -> dist/
 
 by **sL0wJamzZz** · [B 站主页](https://space.bilibili.com/329425894) · [网易云音乐主页](https://163cn.tv/bl520VH3)
 
-[v0.2.102 发布说明](docs/release-v0.2.102.md) · [完整更新日志](CHANGELOG.md) · [隐私政策](PRIVACY.md) · [权限说明](docs/permissions.md) · [商店上架材料](docs/store-listing.md) · [MIT License](LICENSE)
+[v0.2.103 发布说明](docs/release-v0.2.103.md) · [完整更新日志](CHANGELOG.md) · [隐私政策](PRIVACY.md) · [权限说明](docs/permissions.md) · [商店上架材料](docs/store-listing.md) · [MIT License](LICENSE)

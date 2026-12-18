@@ -82,17 +82,50 @@
     return [['媒体',ctx.scores?.critic],['用户',ctx.scores?.community]]
       .filter(([,n]) => Number.isInteger(n)).map(([name,n]) => name + ' ' + n + '/100').join(' · ');
   }
+  const trackMetadata = '.length, .trackRating, .trackNotes, .featuredArtists, .ease-aoty-track, button, [hidden]';
+  function trackTitleText(node) {
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1 || node.matches(trackMetadata + ', ol, ul, script, style, a[href*="/artist/"]')) return '';
+    return Array.from(node.childNodes, trackTitleText).join('');
+  }
+  function track(cell, number, album) {
+    const link = Array.from(cell?.querySelectorAll('a[href*="/song/"]') || []).find(a =>
+      route(a.getAttribute('href'), album.sourceUrl)?.type === 'song');
+    const item = route(link?.getAttribute('href'), album.sourceUrl);
+    const guests = Array.from(cell?.querySelectorAll('a[href*="/artist/"]') || [], text).filter(Boolean);
+    const artistNames = [...new Set([...album.artistNames, ...guests])];
+    const title = cell ? trackTitleText(link || cell).replace(/\s+/g, ' ').trim() : '';
+    return {cell, number:String(number), ctx:{site:'aoty', type:'song', title,
+      artist:artistNames.join(' / '), artistNames, entityId:item?.entityId, sourceUrl:item?.sourceUrl || album.sourceUrl}};
+  }
+  function plainTrackList(doc) {
+    const headingSelector = '.sectionHeading, h2, h3, h4, h5, h6, [role="heading"]';
+    const asList = node => node?.matches('ol') ? node : node?.querySelector('ol');
+    for (const heading of doc.querySelectorAll(headingSelector)) {
+      if (!/^track\s*list$/i.test(text(heading)) || heading.closest('nav, footer')) continue;
+      // AOTY also renders track names as a numbered list directly below its Track List heading.
+      const next = heading.nextElementSibling;
+      if (next && !next.matches(headingSelector) && !next.querySelector(headingSelector)) {
+        const list = asList(next);
+        if (list) return list;
+      }
+    }
+    return asList(doc.querySelector('.trackList, #trackList'));
+  }
   function tracks(doc, ctx) {
-    const rows = doc.querySelectorAll('.trackListTable tr');
-    return Array.from(rows).filter(row => row.querySelector('td.trackNumber, td.trackTitle')).map(row => {
-      const cell = row.querySelector('.trackTitle');
-      const link = cell?.querySelector('a[href*="/song/"]');
-      const item = route(link?.getAttribute('href'), ctx.sourceUrl);
-      const guests = Array.from(cell?.querySelectorAll('a[href*="/artist/"]') || [], text).filter(Boolean);
-      const artistNames = [...new Set([...ctx.artistNames, ...guests])];
-      const title = text(link) || (!link && cell?.firstChild?.nodeType === 3 ? cell.firstChild.nodeValue.trim() : '');
-      return { cell, number:text(row.querySelector('.trackNumber')), ctx:{site:'aoty', type:'song', title,
-        artist:artistNames.join(' / '), artistNames, entityId:item?.entityId, sourceUrl:item?.sourceUrl || ctx.sourceUrl} };
+    const rows = Array.from(doc.querySelectorAll('.trackListTable tr')).filter(row =>
+      row.querySelector('td.trackNumber, td.trackTitle'));
+    if (rows.length) return rows.map(row => track(row.querySelector('.trackTitle'), text(row.querySelector('.trackNumber')), ctx));
+    const list = plainTrackList(doc);
+    if (!list) return [];
+    const items = Array.from(list.children).filter(el => el.matches('li'));
+    const reversed = list.hasAttribute('reversed');
+    let number = list.hasAttribute('start') ? list.start : reversed ? items.length : 1;
+    return items.map(cell => {
+      if (cell.hasAttribute('value')) number = cell.value;
+      const row = track(cell, number, ctx);
+      number += reversed ? -1 : 1;
+      return row;
     });
   }
   const api = { origins, route, context, summary, tracks, score, bands, band, label, text };

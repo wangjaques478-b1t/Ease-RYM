@@ -51,18 +51,21 @@
         if (ctx.type === 'album') {
           refresh(anchor);
           const rows = tracks(document,ctx);
+          const cells = new Set(rows.filter(({ctx:song}) => song.title).map(({cell}) => cell));
+          for (const btn of buttons) {
+            if (btn.classList.contains('ease-aoty-track') && !cells.has(btn.parentElement)) {
+              buttons.delete(btn);
+              btn.remove();
+            }
+          }
           const fingerprint = JSON.stringify([rows[0]?.number, rows[0]?.ctx]);
           if (rows[0]?.ctx.title && saved !== fingerprint) {
             saved = fingerprint;
             remember(document,ctx).catch(() => { saved = null; });
           }
           for (const {cell,ctx:song} of rows) {
-            if (!cell) continue;
+            if (!cell || !song.title) continue;
             let btn = cell.querySelector('.ease-aoty-track');
-            if (!song.title) {
-              if (buttons.delete(btn)) btn.remove();
-              continue;
-            }
             if (!btn || !buttons.has(btn)) {
               btn = create(song);
               btn.classList.add('ease-aoty-track');

@@ -26,6 +26,8 @@ DIST = ROOT / "dist"
 FAKE_RELEASE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Aesthetically Speaking</title></head>
 <body>
+<h1 class="album_title">Aesthetically Speaking</h1>
+<div class="album_artist"><a href="/artist/makeup-and-vanity-set/">Makeup and Vanity Set</a></div>
 <div id="tracks">
   <table>
     <tr><td class="tracklist_num">1.</td>
@@ -77,7 +79,7 @@ def main() -> int:
 
     with sync_playwright() as p:
         executable = chromium_path()
-        launch = {"headless": False, "args": [
+        launch = {"headless": True, "args": [
             f"--disable-extensions-except={bundle}",
             f"--load-extension={bundle}",
             "--no-first-run",
@@ -104,6 +106,14 @@ def main() -> int:
                 failures.append("service worker 没起来：浏览器可能拒绝了 manifest")
             else:
                 print(f"extension {extension_id}")
+                worker.evaluate('''() => {
+                  callApi=async path=>{
+                    const album={id:123,name:'Aesthetically Speaking',artist:'Makeup and Vanity Set',songs:[]};
+                    if(path.startsWith('/login/status'))return {ok:true,loggedIn:false};
+                    if(path.startsWith('/search/album'))return {ok:true,albums:[album],items:[album],total:1};
+                    return {ok:true,items:[],albums:[],songs:[],total:0};
+                  };
+                }''')
                 worker.on("console", lambda msg: console.append(f"sw:{msg.type}:{msg.text}"))
 
             page = context.pages[0] if context.pages else context.new_page()
@@ -115,21 +125,17 @@ def main() -> int:
             page.goto("https://rateyourmusic.com/release/album/aesthetically-speakin/test/", wait_until="domcontentloaded")
             page.wait_for_timeout(1500)
 
+            entry = page.locator('#rym-netease-album-slot')
+            entry.wait_for(state='visible')
+            entry.click()
+            page.locator('.panel.mobile').wait_for(state='visible')
             host = page.evaluate("() => Boolean(document.querySelector('#rym-netease-host')?.shadowRoot)")
             print(f"content script injected: {host}")
             if not host:
                 failures.append("内容脚本没有注入（#rym-netease-host 不存在）")
 
             if host:
-                opened = page.evaluate("""() => {
-                  const root = document.querySelector('#rym-netease-host').shadowRoot;
-                  const btn = root.querySelector('button');
-                  if (!btn) return { ok: false, why: 'no button' };
-                  btn.click();
-                  return { ok: true, label: btn.textContent.trim(),
-                           float: getComputedStyle(btn).minHeight };
-                }""")
-                print(f"floating button: {opened}")
+                print('album entry opened through the normal page button')
                 page.wait_for_timeout(900)
                 state = page.evaluate("""() => {
                   const root = document.querySelector('#rym-netease-host').shadowRoot;
